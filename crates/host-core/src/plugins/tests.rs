@@ -2388,7 +2388,8 @@ fn plugin_rows_read_the_i18n_block_for_the_active_locale() {
             "main": "main.js",
             "i18n": {
                 "en": { "name": "Todo List", "description": "A calm todo list" },
-                "zh-CN": { "name": "小清新待办", "description": "轻盈的待办清单" }
+                "zh-CN": { "name": "小清新待办", "description": "轻盈的待办清单" },
+                "ru": { "name": "Список дел" }
             }
         }),
         &[],
@@ -2418,6 +2419,10 @@ fn plugin_rows_read_the_i18n_block_for_the_active_locale() {
     assert_eq!(mgr.get("acme.todo").unwrap().name, "Todo List");
     mgr.set_locale("de");
     assert_eq!(mgr.get("acme.todo").unwrap().name, "Todo List");
+    mgr.set_locale("ru-RU");
+    let russian = mgr.get("acme.todo").unwrap();
+    assert_eq!(russian.name, "Список дел");
+    assert_eq!(russian.description.as_deref(), Some("A calm todo list"));
 }
 
 #[test]

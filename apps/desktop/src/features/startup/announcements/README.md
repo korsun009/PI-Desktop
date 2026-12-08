@@ -19,8 +19,8 @@ It is **off by default**. Ship one only when a release needs it.
 1. Use the release version as the id, e.g. `0.24.0`.
 2. Add `content/<id>/en.md` (required) and any localized files named by
    locale id: `zh-CN.md`, `zh-TW.md`, `de.md`, `es.md`, `fr.md`, `ko.md`,
-   `pt-BR.md`, `tr.md`. Missing locales fall back to the base language, then
-   English.
+   `pt-BR.md`, `ru.md`, `tr.md`. Missing locales fall back to the base language,
+   then English.
 3. Put images in `content/<id>/assets/` and reference them as
    `![alt](./assets/picture.png)`. Only bundled assets render; any other image
    reference is dropped.

@@ -537,6 +537,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     modeCatalog: dependencies.modeServices.catalog,
     registrar,
     getHost,
+    getLocale: getUpdaterLocale,
     searchSkillMarket,
     fetchSkillMarketDocument,
     optionalWorkspaceRoot,

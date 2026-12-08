@@ -1,0 +1,978 @@
+diff --git a/views-src/src/components/EditorPane.tsx b/views-src/src/components/EditorPane.tsx
+index 9fcbc65..420550f 100644
+--- a/views-src/src/components/EditorPane.tsx
++++ b/views-src/src/components/EditorPane.tsx
+@@ -1,7 +1,7 @@
+ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+ import { createEditor, type EditorHandle, type TabEditorSnapshot } from "../lib/editor";
+ import type { Base } from "../lib/appearance";
+-import type { CopyKey, T } from "../i18n";
++import type { Locale, CopyKey, T } from "../i18n";
+ import { baseNameOf, formatSize, formatTime } from "../lib/format";
+ import { FileIcon } from "../lib/fileIcons";
+ import { MarkdownPreview } from "../lib/markdown";
+@@ -29,7 +29,7 @@ type Props = {
+   file: OpenFile | null;
+   restore?: TabEditorSnapshot;
+   base: Base;
+-  locale: "en" | "zh";
++  locale: Locale;
+   dirty: boolean;
+   saving: boolean;
+   error: string | null;
+diff --git a/views-src/src/components/GitHistory.tsx b/views-src/src/components/GitHistory.tsx
+index 32902a7..38590fa 100644
+--- a/views-src/src/components/GitHistory.tsx
++++ b/views-src/src/components/GitHistory.tsx
+@@ -28,36 +28,35 @@ function useHistoryRequest<T extends { ok: true }>(channel: string, payload: obj
+   return { ...(result?.key === key && (result.data || result.version === version) ? result : {}), refresh: () => setVersion(v => v + 1) };
+ }
+ function failure(error: Failure, locale: Locale) {
+-  const zh = locale === "zh";
++  const t = makeT(locale);
+   switch (error.code) {
+-    case "GIT_REPO_ROOT": case "GIT_LAYOUT": return zh ? "请选择本地普通 Git 仓库的根目录。" : "Select the root of an ordinary local Git repository.";
+-    case "GIT_BRANCH": return zh ? "请先切换到本地分支。" : "Check out a local branch to view its history.";
+-    case "GIT_LIMIT": return zh ? "仓库超过预览限制，请直接使用 Git 查看。" : "History exceeds the preview limits. Inspect it in Git.";
+-    case "GIT_COMMIT": case "GIT_STALE": case "WORKSPACE_CHANGED": return zh ? "项目或分支已变化；请刷新并重新选择提交。" : "The folder or branch changed. Refresh and select a commit again.";
+-    default: return zh ? "无法读取 Git 历史记录，请刷新或直接使用 Git 查看。" : "Git history could not be read. Refresh or inspect the repository in Git.";
++    case "GIT_REPO_ROOT": case "GIT_LAYOUT": return t("scmSelectRoot");
++    case "GIT_BRANCH": return t("scmHistoryBranch");
++    case "GIT_LIMIT": return t("scmHistoryLimit");
++    case "GIT_COMMIT": case "GIT_STALE": case "WORKSPACE_CHANGED": return t("scmHistoryStale");
++    default: return t("scmHistoryError");
+   }
+ }
+ function dateLabel(date: string, locale: Locale) {
+   const value = new Date(date);
+-  return Number.isFinite(value.getTime()) ? value.toLocaleString(locale === "zh" ? "zh-CN" : "en") : date;
++  return Number.isFinite(value.getTime()) ? value.toLocaleString(locale === "zh" ? "zh-CN" : locale) : date;
+ }
+ 
+ export function GitHistory({ workspacePath, rootPath, projectId, locale, onInspect }: HistoryProps) {
+-  const zh = locale === "zh";
+   const t = makeT(locale);
+   const { data, error, refresh } = useHistoryRequest<History>("fm.git.history", { workspacePath, rootPath, projectId });
+-  return <section className="scm-pane" aria-label={zh ? "提交历史" : "Commit history"}>
++  return <section className="scm-pane" aria-label={t("scmCommitHistory")}>
+     <div className="scm-controls"><header>
+-      <strong title={data?.branch}>{data?.branch || (zh ? "提交历史" : "Commit history")}</strong>
++      <strong title={data?.branch}>{data?.branch || (t("scmCommitHistory"))}</strong>
+       <IconButton small label={t("refresh")} onClick={refresh}><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" /></IconButton>
+     </header></div>
+     <div className="scm-list scm-group">
+       {error ? <p role="alert">{failure(error, locale)}</p> : !data ? <Skeleton kind="list" label={t('loading')} /> : !data.commits.length ?
+-        <p>{zh ? "此分支还没有提交。" : "This branch has no commits yet."}</p> : <ul>{data.commits.map(c =>
++        <p>{t("scmNoCommits")}</p> : <ul>{data.commits.map(c =>
+           <li className="scm-row" key={c.oid}><button type="button" className="scm-file" title={`${c.subject}\n${c.author} · ${dateLabel(c.date, locale)}\n${c.oid}`}
+-            onClick={() => onInspect(c)}><small>{c.oid.slice(0, 7)}</small><span className="scm-name">{c.subject || (zh ? "（无标题）" : "(no subject)")}</span></button></li>)}</ul>}
++            onClick={() => onInspect(c)}><small>{c.oid.slice(0, 7)}</small><span className="scm-name">{c.subject || (t("scmNoSubject"))}</span></button></li>)}</ul>}
+     </div>
+-    <footer>{zh ? "当前分支 · 最近 50 条提交" : "Current branch · latest 50 commits"}</footer>
++    <footer>{t("scmHistoryScope")}</footer>
+   </section>;
+ }
+ 
+@@ -66,28 +65,27 @@ export function GitCommitDetail(props: DetailProps) {
+ }
+ function Commit({ workspacePath, rootPath, projectId, locale, oid }: DetailProps) {
+   const [path, selectPath] = useState<string>();
+-  const zh = locale === "zh";
+   const t = makeT(locale);
+   const { data, error, refresh } = useHistoryRequest<Detail>("fm.git.commitDetail", { workspacePath, rootPath, projectId, oid, path });
+   if (error) return <div className="scm-guide"><p role="alert">{failure(error, locale)}</p><button type="button" onClick={refresh}>{t("refresh")}</button></div>;
+   if (!data) return <Skeleton kind="diff" label={t('loading')} />;
+   const { commit, files, omitted, selectedPath, patch } = data;
+-  return <article className="h-full min-h-0 overflow-auto p-3 text-xs" aria-label={zh ? "提交详情" : "Commit details"}>
+-    <h2 className="break-words text-sm font-semibold">{commit.subject || (zh ? "（无标题）" : "(no subject)")}</h2>
++  return <article className="h-full min-h-0 overflow-auto p-3 text-xs" aria-label={t("scmCommitDetails")}>
++    <h2 className="break-words text-sm font-semibold">{commit.subject || (t("scmNoSubject"))}</h2>
+     <p className="break-all">{commit.author} · <time dateTime={commit.date}>{dateLabel(commit.date, locale)}</time></p>
+     <code className="break-all">{oid}</code>
+-    <p>{data.parent ? `${zh ? "对比父提交" : "Compared with parent"} ${data.parent.slice(0, 7)}` : (zh ? "首次提交" : "Initial commit")}</p>
+-    {omitted && <p>{zh ? "部分受保护、不支持或超过数量限制的路径已省略。" : "Protected, unsupported or excess paths are omitted."}</p>}
+-    {files.length ? <label className="mt-2 block">{zh ? "已更改文件" : "Changed file"}
++    <p>{data.parent ? `${t("scmComparedWithParent")} ${data.parent.slice(0, 7)}` : (t("scmInitialCommit"))}</p>
++    {omitted && <p>{t("scmCommitOmitted")}</p>}
++    {files.length ? <label className="mt-2 block">{t("scmChangedFile")}
+       <select className="block w-full" style={{ color: "var(--fg)", background: "var(--surface)" }} value={selectedPath} onChange={e => selectPath(e.target.value)}>
+         {files.map(f => <option key={f.path} value={f.path}>{f.status} · {f.path}</option>)}
+-      </select></label> : <p>{zh ? "没有可预览的文件变更。" : "No file changes available for preview."}</p>}
+-    {patch?.kind === "text" ? <><pre className="mt-3 overflow-auto" tabIndex={0} aria-label={zh ? "文件差异" : "File diff"}>{patch.text}</pre>
+-      {patch.truncated && <p>{zh ? "差异预览已截断。" : "Diff preview truncated."}</p>}</> : patch && <p>{({
+-        binary: zh ? "二进制文件无法显示文本差异。" : "Binary file; no text diff available.",
+-        limit: zh ? "文件超过差异预览上限。" : "File exceeds the diff preview limit.",
+-        mode: zh ? "仅文件模式发生变化。" : "Only the file mode changed.",
+-        unavailable: zh ? "没有可用的文本差异。" : "No text diff available.",
++      </select></label> : <p>{t("scmNoPreview")}</p>}
++    {patch?.kind === "text" ? <><pre className="mt-3 overflow-auto" tabIndex={0} aria-label={t("scmFileDiff")}>{patch.text}</pre>
++      {patch.truncated && <p>{t("scmDiffTruncated")}</p>}</> : patch && <p>{({
++        binary: t("scmBinary"),
++        limit: t("scmDiffLimit"),
++        mode: t("scmModeChanged"),
++        unavailable: t("scmNoTextDiff"),
+       })[patch.kind]}</p>}
+   </article>;
+ }
+diff --git a/views-src/src/components/GitPanel.tsx b/views-src/src/components/GitPanel.tsx
+index 2af3b05..2416b3c 100644
+--- a/views-src/src/components/GitPanel.tsx
++++ b/views-src/src/components/GitPanel.tsx
+@@ -24,7 +24,6 @@ export function GitPanel(props: Props) {
+ 
+ function Changes({ locale, rootPath, workspacePath, projectId, active, refreshKey, selection, onSelect, onSnapshot, onChanged, onInspect }: Props) {
+   const t = makeT(locale);
+-  const text = (en: string, zh: string) => locale === "zh" ? zh : en;
+   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+   const [info, setInfo] = useState<SyncInfo | null>(null);
+   const [syncing, setSyncing] = useState(false);
+@@ -40,19 +39,19 @@ function Changes({ locale, rootPath, workspacePath, projectId, active, refreshKe
+   function explain(e: unknown) {
+     const f = e as Partial<Failure>;
+     switch (f?.code) {
+-      case "GIT_REPO_ROOT": return text("Open the repository root to manage changes.", "请选择 Git 仓库根目录以管理变更。");
+-      case "GIT_UNAVAILABLE": return text("Git is unavailable. Install Git and refresh.", "Git 不可用。请安装 Git 后刷新。");
+-      case "GIT_STALE": case "WORKSPACE_CHANGED": return text("The project, branch or index changed. Refresh and review again.", "项目、分支或暂存区已变化。请刷新并重新检查。");
+-      case "GIT_INDEX_BLOCKED": return text("The index includes protected or unsupported changes. Review and unstage them in Git first.", "暂存区包含受保护或不支持的变更。请先在 Git 中检查并取消暂存。");
+-      case "GIT_FILTER": return text("Stage files that use custom filters in Git directly.", "请使用 Git 暂存使用自定义过滤器的文件。");
+-      case "GIT_LAYOUT": return text("Manage this linked worktree or submodule in Git directly.", "请直接使用 Git 管理关联工作树或子模块。");
+-      case "GIT_MESSAGE": return text("Enter a message of up to 4096 bytes.", "请输入不超过 4096 字节的提交说明。");
+-      case "GIT_BRANCH": return text("Check out a local branch before committing.", "请先切换到本地分支再提交。");
+-      case "GIT_IN_PROGRESS": return text("Finish the ongoing Git operation before committing here.", "请先完成进行中的 Git 操作再提交。");
+-      case "GIT_BUSY": return text("A Git operation is running. Refresh and retry.", "Git 操作正在进行，请稍后刷新重试。");
+-      case "GIT_EMPTY": return text("Stage a file first.", "请先暂存文件。");
+-      case "GIT_PATH": return text("Refresh and select a changed regular file.", "请刷新并选择有变更的普通文件。");
+-      case "GIT_LIMIT": return text("This repository exceeds the panel limits. Use Git directly.", "此仓库超过面板限制，请直接使用 Git。");
++      case "GIT_REPO_ROOT": return t("scmOpenRepositoryRoot");
++      case "GIT_UNAVAILABLE": return t("scmGitUnavailable");
++      case "GIT_STALE": case "WORKSPACE_CHANGED": return t("scmIndexChanged");
++      case "GIT_INDEX_BLOCKED": return t("scmProtectedIndex");
++      case "GIT_FILTER": return t("scmStageGitFilters");
++      case "GIT_LAYOUT": return t("scmManageLinkedWorktree");
++      case "GIT_MESSAGE": return t("scmMessageLimit");
++      case "GIT_BRANCH": return t("scmCheckoutBranch");
++      case "GIT_IN_PROGRESS": return t("scmCompleteOperation");
++      case "GIT_BUSY": return t("scmBusy");
++      case "GIT_EMPTY": return t("scmStageFirst");
++      case "GIT_PATH": return t("scmSelectChangedFile");
++      case "GIT_LIMIT": return t("scmLimit");
+       default: return f?.message || String(e);
+     }
+   }
+@@ -104,7 +103,7 @@ function Changes({ locale, rootPath, workspacePath, projectId, active, refreshKe
+       const r = await invoke<{ ok: true } | Failure>(batch ? 'fm.git.batch' : `fm.git.${action}`, { ...context, revision: snapshot.revision, path, message, ...(batch ? { action: action === 'stageAll' ? 'stage' : 'unstage' } : {}) });
+       if (id !== current.current) return;
+       if (!r.ok) throw r;
+-      if (action === "commit") { setMessage(""); setNotice(text("Committed locally.", "已提交到本地仓库。")); }
++      if (action === "commit") { setMessage(""); setNotice(t("scmCommitted")); }
+       onChanged?.();
+       await refresh();
+     } catch (e) { if (id === current.current) setError(explain(e)); }
+@@ -113,12 +112,12 @@ function Changes({ locale, rootPath, workspacePath, projectId, active, refreshKe
+   const staged = snapshot?.entries.filter(e => !["?", " "].includes(e.index)) || [];
+   const unstaged = snapshot?.entries.filter(e => e.worktree !== " ") || [];
+   const canCommit = !!snapshot && !busy && !!message.trim() && staged.length > 0 && !snapshot.blocked;
+-  const commitLabel = `${text("Commit staged changes", "提交已暂存的更改")} (${staged.length})`;
++  const commitLabel = `${t("scmCommitStaged")} (${staged.length})`;
+   const group = (isStaged: boolean, rows: Entry[], untracked = false) => {
+     if (!rows.length) return null;
+     const scope = isStaged ? "staged" : "worktree";
+     const key = untracked ? 'untracked' : scope;
+-    const title = untracked ? text('Untracked', '未跟踪') : isStaged ? text("Staged Changes", "已暂存的更改") : text("Changes", "更改");
++    const title = untracked ? t("scmUntracked") : isStaged ? t("scmStaged") : t("scmChanges");
+     return <section className="scm-group" aria-label={title}>
+       <h3><button className="scm-group-toggle" type="button" aria-expanded={!folded[key]}
+         aria-label={`${title} (${rows.length})`} onClick={() => setFolded(prev => ({ ...prev, [key]: !prev[key] }))}>
+@@ -127,7 +126,7 @@ function Changes({ locale, rootPath, workspacePath, projectId, active, refreshKe
+       </button></h3>
+       {!folded[key] && <ul>{rows.map(e => {
+         const code = isStaged ? e.index : e.worktree;
+-        const actionLabel = isStaged ? text("Unstage", "取消暂存") : text("Stage", "暂存");
++        const actionLabel = isStaged ? t("scmUnstage") : t("scmStage");
+         return <li key={e.path} className="scm-row" data-selected={selection?.path === e.path && selection.scope === scope}>
+           <button className="scm-file" type="button" title={e.path} aria-label={e.path} disabled={busy}
+             onClick={() => snapshot && onSelect({ path: e.path, scope }, snapshot.revision)}>
+@@ -143,21 +142,21 @@ function Changes({ locale, rootPath, workspacePath, projectId, active, refreshKe
+   };
+   if (!info && !error && active) return <Skeleton kind="list" label={t('loading')} />;
+   if (info?.state !== 'repository') return <div className="scm-guide">
+-    <strong>{info?.state === 'plain' ? text('Start tracking this folder', '开始跟踪此文件夹') : info?.state === 'missing' ? text('Git is not installed', '未检测到 Git') : 'Git'}</strong>
+-    <p>{info?.state === 'plain' ? text('Initialize a local repository here. No files will be staged, committed or uploaded.', '在此创建本地仓库，不会自动暂存、提交或上传文件。') : info?.state === 'missing' ? text('Install Git for your system, restart Desktop, then refresh.', '请安装适用于本机的 Git，重启桌面端后再刷新。') : busy ? t('loading') : ''}</p>
+-    {info?.state === 'plain' && <button type="button" disabled={busy} className="scm-primary" title={rootPath} onClick={() => void initialize()}>{text('Initialize repository', '初始化仓库')}</button>}
++    <strong>{info?.state === 'plain' ? t("scmStartTracking") : info?.state === 'missing' ? t("scmGitNotInstalled") : 'Git'}</strong>
++    <p>{info?.state === 'plain' ? t("scmInitDescription") : info?.state === 'missing' ? t("scmInstallGit") : busy ? t('loading') : ''}</p>
++    {info?.state === 'plain' && <button type="button" disabled={busy} className="scm-primary" title={rootPath} onClick={() => void initialize()}>{t("scmInitialize")}</button>}
+     {error && <p role="alert">{error}</p>}
+     <IconButton label={t('refresh')} disabled={busy} onClick={() => void refresh()}><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></IconButton>
+   </div>;
+-  return <section className="scm-pane" aria-label={text('Source control', '源代码管理')}>
++  return <section className="scm-pane" aria-label={t("scmTitle")}>
+     <div className="scm-tabs" role="tablist" aria-label="Git">
+-      <button type="button" role="tab" aria-selected={tab === 'changes'} onClick={() => setTab('changes')}>{text('Changes', '更改')} <small>{snapshot?.entries.length ?? '…'}</small></button>
+-      <button type="button" role="tab" aria-selected={tab === 'history'} onClick={() => setTab('history')}>{text('History', '历史')}</button>
++      <button type="button" role="tab" aria-selected={tab === 'changes'} onClick={() => setTab('changes')}>{t("scmChanges")} <small>{snapshot?.entries.length ?? '…'}</small></button>
++      <button type="button" role="tab" aria-selected={tab === 'history'} onClick={() => setTab('history')}>{t("scmHistory")}</button>
+     </div>
+-    {tab === 'changes' && snapshot && <div className="scm-actions" role="group" aria-label={text('Changes actions', '更改操作')}>
+-      <span>{text('Working tree', '工作区')}</span>
+-      <IconButton small label={text('Stage all', '全部暂存')} disabled={busy || syncing || !unstaged.length} onClick={() => void mutate('stageAll')}><path d="M4 12h11m-5.5-5.5v11M17 5h4m-4 5h4m-4 5h4"/></IconButton>
+-      <IconButton small label={text('Unstage all', '全部取消暂存')} disabled={busy || syncing || !staged.length} onClick={() => void mutate('unstageAll')}><path d="M4 12h11M17 5h4m-4 5h4m-4 5h4"/></IconButton>
++    {tab === 'changes' && snapshot && <div className="scm-actions" role="group" aria-label={t("scmChangesActions")}>
++      <span>{t("scmWorkingTree")}</span>
++      <IconButton small label={t("scmStageAll")} disabled={busy || syncing || !unstaged.length} onClick={() => void mutate('stageAll')}><path d="M4 12h11m-5.5-5.5v11M17 5h4m-4 5h4m-4 5h4"/></IconButton>
++      <IconButton small label={t("scmUnstageAll")} disabled={busy || syncing || !staged.length} onClick={() => void mutate('unstageAll')}><path d="M4 12h11M17 5h4m-4 5h4m-4 5h4"/></IconButton>
+     </div>}
+     <div className="scm-list" role="tabpanel">
+       {error && <p role="alert">{error}</p>}
+@@ -165,8 +164,8 @@ function Changes({ locale, rootPath, workspacePath, projectId, active, refreshKe
+       {tab === 'history' && active && <GitHistory {...context} locale={locale} onInspect={onInspect} />}
+       {tab === 'changes' && snapshot && <>
+         {snapshot.blocked && <p role="alert">{explain({ code: 'GIT_INDEX_BLOCKED' })}</p>}
+-        {snapshot.hidden && <p>{text('Protected or unsupported paths are not shown.', '受保护或不支持的路径不会显示。')}</p>}
+-        {!snapshot.hidden && !snapshot.entries.length && <p>{text('Working tree clean.', '工作区干净。')}</p>}
++        {snapshot.hidden && <p>{t("scmHiddenPaths")}</p>}
++        {!snapshot.hidden && !snapshot.entries.length && <p>{t("scmClean")}</p>}
+         {group(true, staged)}{group(false, unstaged.filter(e => e.index !== '?'))}{group(false, unstaged.filter(e => e.index === '?'), true)}
+       </>}
+     </div>
+@@ -174,11 +173,11 @@ function Changes({ locale, rootPath, workspacePath, projectId, active, refreshKe
+       <header><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true"><circle cx="4" cy="3" r="1.6"/><circle cx="4" cy="13" r="1.6"/><circle cx="12" cy="4" r="1.6"/><path d="M4 5v6m0-1c5 0 8-1 8-4"/></svg>
+         <strong title={info.branch}>{info.branch || snapshot?.branch || 'HEAD'}</strong>
+         <IconButton small label={t('refresh')} disabled={busy || syncing} onClick={() => void refresh()}><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></IconButton>
+-        <GitSync context={context} info={info} zh={locale === 'zh'} disabled={busy || syncing} onBusy={setSyncing} onError={setError}
+-          onDone={() => { setNotice(text('Git operation completed.', 'Git 操作已完成。')); onChanged(); void refresh(); }} />
++        <GitSync context={context} info={info} locale={locale} disabled={busy || syncing} onBusy={setSyncing} onError={setError}
++          onDone={() => { setNotice(t("scmOperationComplete")); onChanged(); void refresh(); }} />
+       </header>
+       {snapshot && tab === 'changes' && <div className="scm-compose">
+-        <textarea aria-label={text('Commit message', '提交说明')} placeholder={text('Enter commit message', '输入提交说明')} rows={3} value={message} maxLength={4096} disabled={busy || syncing}
++        <textarea aria-label={t("scmCommitMessage")} placeholder={t("scmEnterCommitMessage")} rows={3} value={message} maxLength={4096} disabled={busy || syncing}
+           onChange={e => setMessage(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canCommit && !syncing) { e.preventDefault(); void mutate('commit'); } }} />
+         <IconButton small label={commitLabel} description={`${commitLabel} · Ctrl/⌘+Enter`} disabled={!canCommit || syncing} onClick={() => void mutate('commit')}><path d="m4 12 5 5L20 6" /></IconButton>
+       </div>}
+diff --git a/views-src/src/components/GitSync.tsx b/views-src/src/components/GitSync.tsx
+index d2bc20a..0f30a51 100644
+--- a/views-src/src/components/GitSync.tsx
++++ b/views-src/src/components/GitSync.tsx
+@@ -2,18 +2,19 @@ import { useEffect, useRef, useState } from 'react';
+ import { invoke } from '../lib/bridge';
+ import type { Failure } from '../lib/rpc';
+ import { IconButton } from './IconButton';
++import { makeT, type CopyKey, type Locale } from '../i18n';
+ 
+ export type RepoContext = { workspacePath: string; rootPath: string; projectId?: string };
+ export type SyncInfo = { ok: true; state: 'missing' | 'plain' | 'repository'; branch: string; remotes: string[]; upstream?: string; defaultRemote?: string; pushRemote?: string; forceLease?: { remote: string; branch: string; expectedOid: string; token: string } };
+ type Action = 'fetch' | 'pull' | 'pullRebase' | 'push' | 'forcePush';
+-const options: { action: Action; en: string; zh: string; choose?: boolean }[] = [
+-  { action: 'fetch', en: 'Fetch', zh: '获取' }, { action: 'fetch', en: 'Fetch From…', zh: '从指定远端获取…', choose: true },
+-  { action: 'pull', en: 'Pull', zh: '拉取' }, { action: 'pullRebase', en: 'Pull (Rebase)', zh: '拉取（变基）' },
+-  { action: 'push', en: 'Push', zh: '推送' }, { action: 'push', en: 'Push To…', zh: '推送到…', choose: true },
+-  { action: 'forcePush', en: 'Force Push (with lease)…', zh: '强制推送（带租约）…' },
++const options: { action: Action; label: CopyKey; choose?: boolean }[] = [
++  { action: 'fetch', label: "scmFetch" }, { action: 'fetch', label: "scmFetchFrom", choose: true },
++  { action: 'pull', label: "scmPull" }, { action: 'pullRebase', label: "scmPullRebase" },
++  { action: 'push', label: "scmPush" }, { action: 'push', label: "scmPushTo", choose: true },
++  { action: 'forcePush', label: "scmPushWithLease" },
+ ];
+-export function GitSync({ context, info, zh, disabled, onBusy, onDone, onError }: {
+-  context: RepoContext; info: SyncInfo; zh: boolean; disabled: boolean; onBusy: (value: boolean) => void; onDone: () => void; onError: (msg: string) => void;
++export function GitSync({ context, info, locale, disabled, onBusy, onDone, onError }: {
++  context: RepoContext; info: SyncInfo; locale: Locale; disabled: boolean; onBusy: (value: boolean) => void; onDone: () => void; onError: (msg: string) => void;
+ }) {
+   const [menu, setMenu] = useState(false);
+   const [option, setOption] = useState<typeof options[number] | null>(null);
+@@ -29,7 +30,8 @@ export function GitSync({ context, info, zh, disabled, onBusy, onDone, onError }
+     document.addEventListener('pointerdown', outside); document.addEventListener('keydown', key);
+     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', key); };
+   }, [menu, option]);
+-  const name = (op: typeof options[number]) => zh ? op.zh : op.en;
++  const t = makeT(locale);
++  const name = (op: typeof options[number]) => t(op.label);
+   async function run(op: typeof options[number], target: string) {
+     setMenu(false); setOption(null); onError(''); onBusy(true);
+     try {
+@@ -46,22 +48,22 @@ export function GitSync({ context, info, zh, disabled, onBusy, onDone, onError }
+     setRemote(target ?? ''); setMenu(false);
+     if (op.action === 'fetch' && !op.choose && target) void run(op, target); else setOption(op);
+   }
+-  const label = zh ? '远程同步操作' : 'Remote actions';
++  const label = t("scmRemoteActions");
+   return <div className="scm-sync" ref={box}>
+     <IconButton className="scm-sync-trigger" small label={label} active={menu || !!option} disabled={disabled} onClick={() => { setOption(null); setMenu(!menu); }}>
+       <path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4" />
+     </IconButton>
+     {menu && <div className="scm-popover" role="group" aria-label={label}>
+-      {!info.remotes.length && <p>{zh ? '尚未配置远端。请先在 Git 中添加远端。' : 'No remote configured. Add a remote in Git first.'}</p>}
+-      {options.map(op => <button key={op.en} type="button" disabled={!info.remotes.length} className={op.action === 'forcePush' ? 'danger' : ''} onClick={() => pick(op)}>{name(op)}</button>)}
++      {!info.remotes.length && <p>{t("scmRemoteMissing")}</p>}
++      {options.map(op => <button key={op.label} type="button" disabled={!info.remotes.length} className={op.action === 'forcePush' ? 'danger' : ''} onClick={() => pick(op)}>{name(op)}</button>)}
+     </div>}
+     {option && <div className="scm-popover scm-confirm" role="group" aria-label={name(option)}>
+-      <strong>{name(option)}</strong><small>{zh ? '当前分支：' : 'Branch: '}{info.branch}</small>
+-      <label>{zh ? '远端' : 'Remote'}<select value={remote} disabled={!option.choose} onChange={e => setRemote(e.target.value)}>{!remote && <option value="">{zh ? '未指定默认目标' : 'No default target'}</option>}{info.remotes.map(r => <option key={r}>{r}</option>)}</select></label>
+-      {!remote && option.action !== 'forcePush' && <small>{zh ? '请使用指定远端的操作，或先配置上游。' : 'Choose a named remote action or configure the upstream first.'}</small>}
+-      {option.action === 'forcePush' && <p>{zh ? '将改写远端分支历史。远端与已获取的版本不一致时会拒绝。' : 'Rewrites remote branch history. Refused if the remote no longer matches the fetched revision.'}</p>}
+-      {option.action === 'forcePush' && <small>{info.forceLease ? `${info.forceLease.remote}/${info.forceLease.branch} @ ${info.forceLease.expectedOid.slice(0,12)}` : zh ? '请先获取默认推送目标并刷新以取得租约。' : 'Fetch the default push target and refresh to obtain a lease.'}</small>}
+-      <div><button type="button" onClick={() => setOption(null)}>{zh ? '取消' : 'Cancel'}</button><button type="button" className={option.action === 'forcePush' ? 'danger' : ''} disabled={!remote} onClick={() => void run(option, remote)}>{zh ? '确认执行' : 'Confirm'}</button></div>
++      <strong>{name(option)}</strong><small>{t("scmBranchLabel")}{info.branch}</small>
++      <label>{t("scmRemote")}<select value={remote} disabled={!option.choose} onChange={e => setRemote(e.target.value)}>{!remote && <option value="">{t("scmNoDefaultTarget")}</option>}{info.remotes.map(r => <option key={r}>{r}</option>)}</select></label>
++      {!remote && option.action !== 'forcePush' && <small>{t("scmChooseRemote")}</small>}
++      {option.action === 'forcePush' && <p>{t("scmForceRewrites")}</p>}
++      {option.action === 'forcePush' && <small>{info.forceLease ? `${info.forceLease.remote}/${info.forceLease.branch} @ ${info.forceLease.expectedOid.slice(0,12)}` : t("scmFetchLease")}</small>}
++      <div><button type="button" onClick={() => setOption(null)}>{t("scmCancel")}</button><button type="button" className={option.action === 'forcePush' ? 'danger' : ''} disabled={!remote} onClick={() => void run(option, remote)}>{t("scmConfirm")}</button></div>
+     </div>}
+   </div>;
+ }
+diff --git a/views-src/src/components/PdfSidebar.tsx b/views-src/src/components/PdfSidebar.tsx
+index 49aa2d7..57f6fa6 100644
+--- a/views-src/src/components/PdfSidebar.tsx
++++ b/views-src/src/components/PdfSidebar.tsx
+@@ -1,6 +1,6 @@
+ import { useEffect, useRef, useState } from "react";
+ import { AnnotationMode, PDFDateString, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from "pdfjs-dist/legacy/build/pdf.mjs";
+-import type { CopyKey, T } from "../i18n";
++import type { Locale, CopyKey, T } from "../i18n";
+ import { formatSize } from "../lib/format";
+ import { Skeleton } from "./Skeleton";
+ 
+@@ -11,7 +11,7 @@ type Props = {
+   pdf: PDFDocumentProxy;
+   name: string;
+   size: number;
+-  locale: "en" | "zh";
++  locale: Locale;
+   page: number;
+   labels: string[] | null;
+   tab: PdfSidebarTab;
+@@ -178,7 +178,7 @@ function Thumbnail({ pdf, number, label, active, t, onPage, onThumbnailRendered
+ }
+ 
+ function DocumentInfo({ metadata, failed, pdf, name, size, locale, t }: {
+-  metadata: Metadata | null; failed: boolean; pdf: PDFDocumentProxy; name: string; size: number; locale: "en" | "zh"; t: T;
++  metadata: Metadata | null; failed: boolean; pdf: PDFDocumentProxy; name: string; size: number; locale: Locale; t: T;
+ }) {
+   const info = (metadata?.info ?? {}) as Record<string, unknown>;
+   const text = (key: string, xmp?: string) => {
+@@ -190,7 +190,7 @@ function DocumentInfo({ metadata, failed, pdf, name, size, locale, t }: {
+     const value = info[key];
+     if (typeof value !== "string") return "—";
+     const parsed = PDFDateString.toDateObject(value);
+-    return parsed ? parsed.toLocaleString(locale === "zh" ? "zh-CN" : "en-US") : value;
++    return parsed ? parsed.toLocaleString(locale === "zh" ? "zh-CN" : locale === "ru" ? "ru-RU" : "en-US") : value;
+   };
+   const rows: [CopyKey, string | number][] = [
+     ["pdfFileName", name], ["pdfFileSize", formatSize(size)], ["pdfPageTotal", pdf.numPages],
+diff --git a/views-src/src/components/PdfView.tsx b/views-src/src/components/PdfView.tsx
+index bbcc689..d79cd0d 100644
+--- a/views-src/src/components/PdfView.tsx
++++ b/views-src/src/components/PdfView.tsx
+@@ -1,6 +1,6 @@
+ import { useCallback, useEffect, useId, useRef, useState } from "react";
+ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+-import type { T } from "../i18n";
++import type { Locale, T } from "../i18n";
+ import { createPdfSession } from "../lib/pdf";
+ import { clampPdfZoom, createDocumentViewer, MAX_PDF_ZOOM, MIN_PDF_ZOOM, type DocumentViewer, type PdfFindState, type PdfSpread } from "../lib/pdfViewer";
+ import { DEFAULT_PDF_SEARCH_OPTIONS, type PdfSearchOptions } from "../lib/pdfSearch";
+@@ -8,7 +8,7 @@ import { PdfSidebar, type PdfSidebarTab } from "./PdfSidebar";
+ import { Skeleton } from "./Skeleton";
+ import "../styles/pdf.css";
+ 
+-type Props = { src: string; name: string; size: number; locale: "en" | "zh"; t: T };
++type Props = { src: string; name: string; size: number; locale: Locale; t: T };
+ type PdfError = "failed" | "encrypted" | null;
+ 
+ /** Continuous PDF.js viewer with a document-scoped worker and optional sidebar. */
+diff --git a/views-src/src/i18n.ts b/views-src/src/i18n.ts
+index 7bb0cc9..48debfa 100644
+--- a/views-src/src/i18n.ts
++++ b/views-src/src/i18n.ts
+@@ -3,12 +3,86 @@
+  * 带占位符的 t()，语言跟随 app.getAppearance().locale。
+  */
+ 
+-export type Locale = "en" | "zh";
++export type Locale = "en" | "zh" | "ru";
+ 
+ /** 导出：verify-git.mjs 要断言中英两套文案键一一对齐（少一个中文键，界面上会突然
+  *  冒出一句英文，而 tsc 抓不到）。 */
+ export const COPY_TABLES = {
+   en: {
++    scmOpenRepositoryRoot: "Open the repository root to manage changes.",
++    scmGitUnavailable: "Git is unavailable. Install Git and refresh.",
++    scmIndexChanged: "The project, branch or index changed. Refresh and review again.",
++    scmProtectedIndex: "The index includes protected or unsupported changes. Review and unstage them in Git first.",
++    scmStageGitFilters: "Stage files that use custom filters in Git directly.",
++    scmManageLinkedWorktree: "Manage this linked worktree or submodule in Git directly.",
++    scmMessageLimit: "Enter a message of up to 4096 bytes.",
++    scmCheckoutBranch: "Check out a local branch before committing.",
++    scmCompleteOperation: "Finish the ongoing Git operation before committing here.",
++    scmBusy: "A Git operation is running. Refresh and retry.",
++    scmStageFirst: "Stage a file first.",
++    scmSelectChangedFile: "Refresh and select a changed regular file.",
++    scmLimit: "This repository exceeds the panel limits. Use Git directly.",
++    scmCommitted: "Committed locally.",
++    scmCommitStaged: "Commit staged changes",
++    scmUntracked: "Untracked",
++    scmStaged: "Staged Changes",
++    scmChanges: "Changes",
++    scmUnstage: "Unstage",
++    scmStage: "Stage",
++    scmStartTracking: "Start tracking this folder",
++    scmGitNotInstalled: "Git is not installed",
++    scmInitDescription: "Initialize a local repository here. No files will be staged, committed or uploaded.",
++    scmInstallGit: "Install Git for your system, restart Desktop, then refresh.",
++    scmInitialize: "Initialize repository",
++    scmTitle: "Source control",
++    scmHistory: "History",
++    scmChangesActions: "Changes actions",
++    scmWorkingTree: "Working tree",
++    scmStageAll: "Stage all",
++    scmUnstageAll: "Unstage all",
++    scmHiddenPaths: "Protected or unsupported paths are not shown.",
++    scmClean: "Working tree clean.",
++    scmOperationComplete: "Git operation completed.",
++    scmCommitMessage: "Commit message",
++    scmEnterCommitMessage: "Enter commit message",
++    scmSelectRoot: "Select the root of an ordinary local Git repository.",
++    scmHistoryBranch: "Check out a local branch to view its history.",
++    scmHistoryLimit: "History exceeds the preview limits. Inspect it in Git.",
++    scmHistoryStale: "The folder or branch changed. Refresh and select a commit again.",
++    scmHistoryError: "Git history could not be read. Refresh or inspect the repository in Git.",
++    scmCommitHistory: "Commit history",
++    scmNoCommits: "This branch has no commits yet.",
++    scmNoSubject: "(no subject)",
++    scmHistoryScope: "Current branch · latest 50 commits",
++    scmCommitDetails: "Commit details",
++    scmComparedWithParent: "Compared with parent",
++    scmInitialCommit: "Initial commit",
++    scmCommitOmitted: "Protected, unsupported or excess paths are omitted.",
++    scmChangedFile: "Changed file",
++    scmNoPreview: "No file changes available for preview.",
++    scmFileDiff: "File diff",
++    scmDiffTruncated: "Diff preview truncated.",
++    scmBinary: "Binary file; no text diff available.",
++    scmDiffLimit: "File exceeds the diff preview limit.",
++    scmModeChanged: "Only the file mode changed.",
++    scmNoTextDiff: "No text diff available.",
++    scmRemoteActions: "Remote actions",
++    scmRemoteMissing: "No remote configured. Add a remote in Git first.",
++    scmBranchLabel: "Branch: ",
++    scmRemote: "Remote",
++    scmNoDefaultTarget: "No default target",
++    scmChooseRemote: "Choose a named remote action or configure the upstream first.",
++    scmForceRewrites: "Rewrites remote branch history. Refused if the remote no longer matches the fetched revision.",
++    scmFetchLease: "Fetch the default push target and refresh to obtain a lease.",
++    scmCancel: "Cancel",
++    scmConfirm: "Confirm",
++    scmFetch: "Fetch",
++    scmFetchFrom: "Fetch From…",
++    scmPull: "Pull",
++    scmPullRebase: "Pull (Rebase)",
++    scmPush: "Push",
++    scmPushTo: "Push To…",
++    scmPushWithLease: "Force Push (with lease)…",
+     title: "File Manager",
+     expandAll: "Expand all", collapseAll: "Collapse all",
+     indexTab: "Staged", workingTab: "Changes", closeChanges: "Close changes tab",
+@@ -273,6 +347,80 @@ export const COPY_TABLES = {
+     externalChanged: "This file changed on disk. Reload to see it — your unsaved changes are still here.",
+   },
+   zh: {
++    scmOpenRepositoryRoot: "请选择 Git 仓库根目录以管理变更。",
++    scmGitUnavailable: "Git 不可用。请安装 Git 后刷新。",
++    scmIndexChanged: "项目、分支或暂存区已变化。请刷新并重新检查。",
++    scmProtectedIndex: "暂存区包含受保护或不支持的变更。请先在 Git 中检查并取消暂存。",
++    scmStageGitFilters: "请使用 Git 暂存使用自定义过滤器的文件。",
++    scmManageLinkedWorktree: "请直接使用 Git 管理关联工作树或子模块。",
++    scmMessageLimit: "请输入不超过 4096 字节的提交说明。",
++    scmCheckoutBranch: "请先切换到本地分支再提交。",
++    scmCompleteOperation: "请先完成进行中的 Git 操作再提交。",
++    scmBusy: "Git 操作正在进行，请稍后刷新重试。",
++    scmStageFirst: "请先暂存文件。",
++    scmSelectChangedFile: "请刷新并选择有变更的普通文件。",
++    scmLimit: "此仓库超过面板限制，请直接使用 Git。",
++    scmCommitted: "已提交到本地仓库。",
++    scmCommitStaged: "提交已暂存的更改",
++    scmUntracked: "未跟踪",
++    scmStaged: "已暂存的更改",
++    scmChanges: "更改",
++    scmUnstage: "取消暂存",
++    scmStage: "暂存",
++    scmStartTracking: "开始跟踪此文件夹",
++    scmGitNotInstalled: "未检测到 Git",
++    scmInitDescription: "在此创建本地仓库，不会自动暂存、提交或上传文件。",
++    scmInstallGit: "请安装适用于本机的 Git，重启桌面端后再刷新。",
++    scmInitialize: "初始化仓库",
++    scmTitle: "源代码管理",
++    scmHistory: "历史",
++    scmChangesActions: "更改操作",
++    scmWorkingTree: "工作区",
++    scmStageAll: "全部暂存",
++    scmUnstageAll: "全部取消暂存",
++    scmHiddenPaths: "受保护或不支持的路径不会显示。",
++    scmClean: "工作区干净。",
++    scmOperationComplete: "Git 操作已完成。",
++    scmCommitMessage: "提交说明",
++    scmEnterCommitMessage: "输入提交说明",
++    scmSelectRoot: "请选择本地普通 Git 仓库的根目录。",
++    scmHistoryBranch: "请先切换到本地分支。",
++    scmHistoryLimit: "仓库超过预览限制，请直接使用 Git 查看。",
++    scmHistoryStale: "项目或分支已变化；请刷新并重新选择提交。",
++    scmHistoryError: "无法读取 Git 历史记录，请刷新或直接使用 Git 查看。",
++    scmCommitHistory: "提交历史",
++    scmNoCommits: "此分支还没有提交。",
++    scmNoSubject: "（无标题）",
++    scmHistoryScope: "当前分支 · 最近 50 条提交",
++    scmCommitDetails: "提交详情",
++    scmComparedWithParent: "对比父提交",
++    scmInitialCommit: "首次提交",
++    scmCommitOmitted: "部分受保护、不支持或超过数量限制的路径已省略。",
++    scmChangedFile: "已更改文件",
++    scmNoPreview: "没有可预览的文件变更。",
++    scmFileDiff: "文件差异",
++    scmDiffTruncated: "差异预览已截断。",
++    scmBinary: "二进制文件无法显示文本差异。",
++    scmDiffLimit: "文件超过差异预览上限。",
++    scmModeChanged: "仅文件模式发生变化。",
++    scmNoTextDiff: "没有可用的文本差异。",
++    scmRemoteActions: "远程同步操作",
++    scmRemoteMissing: "尚未配置远端。请先在 Git 中添加远端。",
++    scmBranchLabel: "当前分支：",
++    scmRemote: "远端",
++    scmNoDefaultTarget: "未指定默认目标",
++    scmChooseRemote: "请使用指定远端的操作，或先配置上游。",
++    scmForceRewrites: "将改写远端分支历史。远端与已获取的版本不一致时会拒绝。",
++    scmFetchLease: "请先获取默认推送目标并刷新以取得租约。",
++    scmCancel: "取消",
++    scmConfirm: "确认执行",
++    scmFetch: "获取",
++    scmFetchFrom: "从指定远端获取…",
++    scmPull: "拉取",
++    scmPullRebase: "拉取（变基）",
++    scmPush: "推送",
++    scmPushTo: "推送到…",
++    scmPushWithLease: "强制推送（带租约）…",
+     title: "文件管理器",
+     expandAll: "全部展开", collapseAll: "全部收起",
+     indexTab: "暂存区", workingTab: "工作区", closeChanges: "关闭差异标签",
+@@ -533,6 +681,346 @@ export const COPY_TABLES = {
+     watchUnavailable: "当前运行时无法监听文件改动",
+     externalChanged: "此文件已在磁盘上被改动，重新加载即可看到；你未保存的改动还在。",
+   },
++  ru: {
++    title: "Файловый менеджер",
++    expandAll: "Развернуть всё",
++    collapseAll: "Свернуть всё",
++    indexTab: "В индексе",
++    workingTab: "Изменения",
++    closeChanges: "Закрыть вкладку изменений",
++    openDocuments: "Открытые документы",
++    closeDirtyFile: "Сохранить изменения в файле {name} перед закрытием?",
++    dropAtRoot: "Перетащите сюда, чтобы переместить в корень проекта",
++    autoOn: "Автообновление включено",
++    autoOff: "Автообновление выключено",
++    watchFallback: "События файловой системы недоступны. Открытые папки будут проверяться периодически.",
++    gitChangesPanel: "Изменения Git",
++    projectFiles: "Файлы проекта",
++    noWorkspaceTitle: "Проект не открыт",
++    noWorkspaceCopy: "Выберите проект на боковой панели и вернитесь к его файлам.",
++    noWorkspace: "Сначала откройте проект.",
++    empty: "Эта папка пуста.",
++    emptyProject: "В проекте нет доступных для чтения файлов.",
++    loading: "Загрузка…",
++    refreshing: "Обновление…",
++    refresh: "Обновить",
++    retry: "Повторить",
++    error: "Не удалось загрузить папку.",
++    filter: "Фильтр загруженных файлов",
++    newFile: "Новый файл",
++    newFolder: "Новая папка",
++    rename: "Переименовать",
++    move: "Переместить…",
++    showIgnored: "Показать игнорируемые",
++    hideIgnored: "Скрыть игнорируемые",
++    ignoredBadge: "Игнорируется по .gitignore",
++    ignoredHidden: "Некоторые элементы скрыты правилами игнорирования",
++    search: "Найти файлы",
++    searchPlaceholder: "Поиск по имени файла…",
++    searchEmpty: "Совпадений нет.",
++    searchHint: "Введите запрос для поиска по всему проекту.",
++    searchScanning: "Поиск…",
++    clear: "Очистить",
++    save: "Сохранить",
++    saving: "Сохранение…",
++    saved: "Сохранено",
++    dirty: "Несохранённые изменения",
++    editMode: "Редактирование",
++    previewMode: "Предпросмотр",
++    preview: "Предпросмотр",
++    linkHint: "Ссылка не открыта: {url}",
++    reload: "Перечитать с диска",
++    close: "Закрыть",
++    open: "Открыть",
++    cancel: "Отмена",
++    confirm: "Подтвердить",
++    create: "Создать",
++    overwrite: "Перезаписать",
++    discard: "Отбросить",
++    readOnly: "только чтение",
++    remoteReadOnly: "Удалённый проект · Только просмотр папок, текста и изображений",
++    remoteUpgrade: "Обновите PI-Desktop и pi-host, чтобы просматривать удалённые файлы.",
++    workspaceChanged: "Проект изменился. Снова откройте файл в текущем проекте.",
++    binary: "Двоичный файл (zip, apk, exe и другие форматы). Предпросмотр недоступен.",
++    tooLarge: "Этот файл слишком большой для просмотра.",
++    limitHint: "предел {limit}",
++    viewMode: "Просмотр",
++    tableMode: "Таблица",
++    xlsxTruncated: "Предпросмотр ограничен: листов — {sheets}, строк — {rows}, столбцов — {cols}.",
++    xlsxIncomplete: "Часть книги не удалось прочитать. Отсутствует часть листа или превышен лимит размера. Показаны доступные данные.",
++    treeMode: "Дерево",
++    imageFit: "Вписать в окно",
++    imageActual: "Исходный размер",
++    imageReset: "Сбросить масштаб",
++    imageFailed: "Не удалось показать изображение.",
++    mediaFailed: "Не удалось воспроизвести файл. Возможно, этот кодек или контейнер не поддерживается.",
++    pdfPreview: "Предпросмотр PDF",
++    pdfLoading: "Загрузка PDF…",
++    pdfRendering: "Подготовка страницы…",
++    pdfFailed: "Не удалось показать PDF. Файл может быть повреждён или иметь неподдерживаемый формат.",
++    pdfEncrypted: "Для этого PDF нужен пароль. Откройте его в приложении по умолчанию.",
++    pdfPage: "Номер страницы",
++    pdfZoomIn: "Увеличить",
++    pdfZoomOut: "Уменьшить",
++    pdfFitWidth: "По ширине",
++    pdfActual: "100%",
++    pdfSearch: "Поиск в PDF",
++    pdfSearchPlaceholder: "Найти в PDF…",
++    pdfSearchPrevious: "Предыдущее совпадение",
++    pdfSearchNext: "Следующее совпадение",
++    pdfSearchClose: "Закрыть поиск по PDF",
++    pdfSearchCount: "{current} из {total}",
++    pdfSearchSearching: "Поиск…",
++    pdfSearchNoMatches: "Совпадений нет",
++    pdfSearchCaseSensitive: "Учитывать регистр",
++    pdfSearchWholeWord: "Только целые слова",
++    pdfSearchRegex: "Использовать регулярное выражение",
++    pdfSearchInvalidRegex: "Некорректное или неподдерживаемое регулярное выражение. Проверьте шаблон и классы символов.",
++    pdfSearchRegexTimeout: "Поиск по регулярному выражению прерван по времени. Упростите шаблон и повторите попытку.",
++    pdfSearchRegexLimit: "У регулярного выражения слишком много совпадений. Уточните шаблон и повторите попытку.",
++    pdfSidebar: "Навигация",
++    pdfCloseSidebar: "Закрыть навигацию по PDF",
++    pdfThumbnails: "Миниатюры",
++    pdfOutline: "Оглавление",
++    pdfInfo: "Сведения о документе",
++    pdfLayout: "Вид страниц",
++    pdfSinglePage: "Одна страница",
++    pdfDoublePage: "Две страницы",
++    pdfCoverPage: "Две страницы с отдельной обложкой",
++    pdfPageLabel: "Метка страницы PDF",
++    pdfNoOutline: "У PDF нет встроенного оглавления или закладок.",
++    pdfOutlineFailed: "Не удалось прочитать оглавление PDF.",
++    pdfInfoFailed: "Не удалось прочитать часть сведений о документе.",
++    pdfThumbnailFailed: "Миниатюра недоступна",
++    pdfNavigationFailed: "Не удалось перейти к этой закладке.",
++    pdfExpandBookmark: "Развернуть закладку",
++    pdfCollapseBookmark: "Свернуть закладку",
++    pdfUnnamedBookmark: "Закладка без названия",
++    pdfFileName: "Имя файла",
++    pdfFileSize: "Размер файла",
++    pdfPageTotal: "Страницы",
++    pdfTitle: "Название",
++    pdfAuthor: "Автор",
++    pdfSubject: "Тема",
++    pdfKeywords: "Ключевые слова",
++    pdfCreated: "Создан",
++    pdfModified: "Изменён",
++    pdfCreator: "Приложение-источник",
++    pdfProducer: "Генератор PDF",
++    pdfVersion: "Версия PDF",
++    tableEmpty: "Строк для показа нет.",
++    tableRows: "Строк: {count}",
++    tableParseLimit: "Прочитано первых строк: {count}.",
++    tableColumns: "Скрыто столбцов: {count}.",
++    rowsRange: "{from}–{to} из {total}",
++    pageOf: "Страница {page} из {count}",
++    pageSize: "Строк на странице",
++    firstPage: "Первая страница",
++    prevPage: "Предыдущая страница",
++    nextPage: "Следующая страница",
++    lastPage: "Последняя страница",
++    sortAsc: "Сортировать по возрастанию",
++    sortDesc: "Сортировать по убыванию",
++    sortClear: "Сбросить сортировку",
++    openWithApp: "Открыть в приложении по умолчанию",
++    revealInFolder: "Показать в папке",
++    openError: "Не удалось открыть этот файл.",
++    openInBuiltInBrowserError: "Не удалось открыть этот HTML-файл во встроенном браузере.",
++    revealError: "Не удалось показать файл в папке.",
++    delete: "Удалить",
++    deleteTitle: "Удаление",
++    deleteBodyFile: "Удалить файл {name}? Восстановить его этим способом нельзя.",
++    deleteBodyDir: "Удалить папку {name} со всем содержимым? Действие необратимо.",
++    copyPath: "Копировать путь",
++    copySelection: "Копировать",
++    copySelectionFailed: "Не удалось скопировать выделенный текст.",
++    addSelectionToChat: "Добавить в чат",
++    addSelectionFailed: "Не удалось добавить выделенный текст в чат.",
++    fileLineCopyFallback: "Не удалось скопировать ссылку на строки файла. Можно скопировать обычный текст.",
++    saveForLineReference: "Сохраните или перечитайте файл, чтобы сослаться на его строки.",
++    pathCopied: "Скопировано: {path}",
++    copyFailed: "Не удалось скопировать путь.",
++    copyRelativePath: "Копировать относительный путь",
++    copyAbsolutePath: "Копировать абсолютный путь",
++    openWithSubmenu: "Открыть с помощью…",
++    openInBuiltInBrowser: "Открыть во встроенном браузере",
++    openWithDefault: "Приложение системы по умолчанию",
++    openWithEmpty: "На этом компьютере редактор не найден",
++    openWith: "Открыть в {name}",
++    openWithFailed: "Не удалось открыть файл в выбранном приложении.",
++    jsonInvalid: "Не удалось прочитать JSON: {message}",
++    jsonItems: "Элементов: {count}",
++    jsonMore: "Показать оставшиеся элементы ({count})",
++    sqliteNotADatabase: "Этот файл не является базой данных SQLite.",
++    sqliteUnavailable: "В этой среде недоступна поддержка SQLite (нет node:sqlite).",
++    sqliteBroken: "SQLite не прочитал файл. Возможно, он зашифрован или повреждён.",
++    sqliteSqlEmpty: "Сначала введите запрос.",
++    sqliteSqlTooLong: "Слишком длинный запрос.",
++    sqliteSqlMultiple: "Выполняйте по одному запросу.",
++    sqliteSqlReadOnly: "Только запросы чтения: select, with, values, explain или pragma только для чтения.",
++    sqliteNoSuchObject: "Эта таблица или представление больше недоступны.",
++    sqliteOffsetLimit: "Эта страница вне доступного диапазона. Уточните запрос.",
++    sqliteTabBrowse: "Просмотр",
++    sqliteTabSql: "SQL",
++    sqliteObject: "Объект",
++    sqliteTablesGroup: "Таблицы",
++    sqliteViewsGroup: "Представления",
++    sqliteQueryThis: "Запрос в SQL",
++    sqliteStructure: "Структура",
++    sqliteRun: "Выполнить",
++    sqliteRunHint: "Ctrl/Cmd + Enter",
++    sqliteLimit: "Строки",
++    sqliteRowsReturned: "Строк: {count} · {ms} мс",
++    sqliteTruncated: "Достигнут лимит строк. Добавьте условие where или повысьте лимит.",
++    sqliteEstimate: "Строк: ≈ {count}",
++    pageOnly: "Страница {page}",
++    sqliteNoTables: "В этой базе нет таблиц.",
++    sqliteWalWarning: "Режим WAL. Часть изменений, которые ещё не записаны в основной файл, может быть не видна.",
++    sqliteColumns: "Столбцы",
++    sqliteIndexes: "Индексы",
++    sqliteTriggers: "Триггеры",
++    readError: "Не удалось прочитать этот файл.",
++    saveError: "Не удалось сохранить этот файл.",
++    dirtyPromptTitle: "Есть несохранённые изменения",
++    dirtyPromptBody: "Файл {name} изменён. Сохранить изменения перед переключением?",
++    saveAndSwitch: "Сохранить",
++    discardAndSwitch: "Отбросить",
++    conflictTitle: "Файл изменился на диске",
++    conflictBody: "После открытия файл {name} изменили в другом приложении. При перезаписи эти изменения потеряются.",
++    conflictReload: "Перечитать с диска",
++    newFileTitle: "Новый файл",
++    newFolderTitle: "Новая папка",
++    renameTitle: "Переименование",
++    moveTitle: "Перемещение",
++    nameLabel: "Имя",
++    moveToLabel: "Папка назначения",
++    createIn: "Создать в {path}",
++    renameFrom: "Переименовать {path}",
++    moveHint: "Введите путь к папке относительно проекта. Пустое поле означает корень проекта.",
++    treeSection: "Файлы",
++    showTree: "Показать список файлов",
++    hideTree: "Скрыть список файлов",
++    switchFolder: "Переключить папку проекта",
++    switchFolderNamed: "Переключить папку проекта ({name}). Папок в проекте: {count}",
++    primaryRoot: "Основная",
++    switchFailed: "Не удалось переключить папку проекта.",
++    truncated: "Показан неполный список. В этой папке больше элементов, чем можно отобразить.",
++    symlink: "Символьная ссылка",
++    symlinkOutside: "Символьная ссылка за пределы проекта",
++    lines: "Строк: {count}",
++    errDenied: "Этот путь защищён. Его нельзя открыть здесь.",
++    errEscape: "Этот путь за пределами проекта. Доступ отклонён.",
++    errExists: "Элемент с таким именем уже есть.",
++    errName: "Недопустимое имя.",
++    errNotFound: "Этот путь больше недоступен.",
++    errUnsupported: "Хост не поддерживает это действие.",
++    errNoBridge: "Откройте эту страницу в PI-Desktop.",
++    changes: "Изменения",
++    viewChanges: "Посмотреть изменения",
++    backToEditor: "Вернуться к файлу",
++    gitUnavailable: "Состояние Git недоступно. Git не установлен или папка не является репозиторием.",
++    gitAdded: "Добавлен",
++    gitModified: "Изменён",
++    gitDeleted: "Удалён",
++    gitRenamed: "Переименован",
++    gitConflicted: "Конфликт",
++    gitTypechange: "Изменён тип",
++    gitUntracked: "не отслеживается",
++    gitStaged: "в индексе",
++    gitChangedFiles: "Файлов в папке: {count}",
++    gitCountModified: "Изменено: {count}",
++    gitCountAdded: "Добавлено: {count}",
++    gitCountDeleted: "Удалено: {count}",
++    gitCountRenamed: "Переименовано: {count}",
++    gitCountConflicted: "Конфликтов: {count}",
++    gitClean: "нет локальных изменений",
++    gitTruncated: "показана часть изменений",
++    gitNoChanges: "Файл совпадает с последним коммитом. Изменений для показа нет.",
++    gitDiffBinary: "Этот файл двоичный. Построчное сравнение недоступно.",
++    gitDiffTooLarge: "Размер файла — {size}. Его новые данные не показаны из-за ограничения {limit}.",
++    gitDiffTruncated: "результат сокращён",
++    gitScopeStaged: "В индексе (HEAD → индекс)",
++    gitScopeWorktree: "Рабочая копия (индекс → диск)",
++    watchOn: "Автоматически обновлять при изменении файлов на диске",
++    watchOff: "Автообновление выключено. Используйте кнопку «Обновить».",
++    watchUnavailable: "В этой среде нельзя отслеживать изменения файлов.",
++    externalChanged: "Файл изменился на диске. Обновите просмотр, чтобы увидеть изменения. Несохранённые правки пока сохранены в редакторе.",
++    errIsDirectory: "По этому пути находится папка.",
++    scmOpenRepositoryRoot: "Чтобы управлять изменениями, откройте корень репозитория.",
++    scmGitUnavailable: "Git недоступен. Установите Git и обновите панель.",
++    scmIndexChanged: "Проект, ветка или индекс изменились. Обновите панель и проверьте снова.",
++    scmProtectedIndex: "В индексе есть защищённые или неподдерживаемые изменения. Проверьте их и уберите из индекса средствами Git.",
++    scmStageGitFilters: "Добавляйте файлы с особыми фильтрами в индекс средствами Git.",
++    scmManageLinkedWorktree: "Управляйте этой рабочей копией или подмодулем средствами Git.",
++    scmMessageLimit: "Введите сообщение длиной до 4096 байт.",
++    scmCheckoutBranch: "Переключитесь на локальную ветку перед коммитом.",
++    scmCompleteOperation: "Перед коммитом завершите текущую операцию Git.",
++    scmBusy: "Выполняется операция Git. Обновите панель и попробуйте снова.",
++    scmStageFirst: "Сначала добавьте файл в индекс.",
++    scmSelectChangedFile: "Обновите список и выберите обычный изменённый файл.",
++    scmLimit: "Репозиторий превышает возможности панели. Воспользуйтесь Git напрямую.",
++    scmCommitted: "Локальный коммит создан.",
++    scmCommitStaged: "Закоммитить изменения в индексе",
++    scmUntracked: "Неотслеживаемые",
++    scmStaged: "Изменения в индексе",
++    scmChanges: "Изменения",
++    scmUnstage: "Убрать из индекса",
++    scmStage: "Добавить в индекс",
++    scmStartTracking: "Начать отслеживать эту папку",
++    scmGitNotInstalled: "Git не установлен",
++    scmInitDescription: "В этой папке будет создан локальный репозиторий. Файлы останутся нетронутыми.",
++    scmInstallGit: "Установите Git, перезапустите PI-Desktop и обновите панель.",
++    scmInitialize: "Создать репозиторий",
++    scmTitle: "Управление версиями",
++    scmHistory: "История",
++    scmChangesActions: "Действия с изменениями",
++    scmWorkingTree: "Рабочая копия",
++    scmStageAll: "Добавить всё в индекс",
++    scmUnstageAll: "Убрать всё из индекса",
++    scmHiddenPaths: "Защищённые и неподдерживаемые пути скрыты.",
++    scmClean: "В рабочей копии нет изменений.",
++    scmOperationComplete: "Операция Git завершена.",
++    scmCommitMessage: "Сообщение коммита",
++    scmEnterCommitMessage: "Введите сообщение коммита",
++    scmSelectRoot: "Выберите корневую папку обычного локального репозитория Git.",
++    scmHistoryBranch: "Переключитесь на локальную ветку, чтобы посмотреть её историю.",
++    scmHistoryLimit: "История превышает предел предпросмотра. Посмотрите её средствами Git.",
++    scmHistoryStale: "Папка или ветка изменилась. Обновите историю и снова выберите коммит.",
++    scmHistoryError: "Не удалось прочитать историю. Обновите панель или откройте репозиторий в Git.",
++    scmCommitHistory: "История коммитов",
++    scmNoCommits: "В этой ветке пока нет коммитов.",
++    scmNoSubject: "(без темы)",
++    scmHistoryScope: "Текущая ветка · последние 50 коммитов",
++    scmCommitDetails: "Сведения о коммите",
++    scmComparedWithParent: "Сравнение с родительским коммитом",
++    scmInitialCommit: "Первый коммит",
++    scmCommitOmitted: "Защищённые и неподдерживаемые пути, а также пути сверх лимита пропущены.",
++    scmChangedFile: "Изменённый файл",
++    scmNoPreview: "Нет изменений файлов, доступных для предпросмотра.",
++    scmFileDiff: "Изменения файла",
++    scmDiffTruncated: "Предпросмотр изменений сокращён.",
++    scmBinary: "Двоичный файл. Текстовое сравнение недоступно.",
++    scmDiffLimit: "Размер файла превышает предел предпросмотра.",
++    scmModeChanged: "Изменился только режим доступа к файлу.",
++    scmNoTextDiff: "Текстовое сравнение недоступно.",
++    scmRemoteActions: "Действия с удалённым репозиторием",
++    scmRemoteMissing: "Удалённый репозиторий не настроен. Сначала добавьте его средствами Git.",
++    scmBranchLabel: "Ветка: ",
++    scmRemote: "Удалённый репозиторий",
++    scmNoDefaultTarget: "Цель по умолчанию не задана",
++    scmChooseRemote: "Выберите удалённый репозиторий явно или настройте отслеживаемую ветку.",
++    scmForceRewrites: "Переписывает историю удалённой ветки. Операция будет отклонена, если удалённая ветка изменилась после получения.",
++    scmFetchLease: "Получите ветку назначения и обновите панель, чтобы проверить её версию.",
++    scmCancel: "Отмена",
++    scmConfirm: "Подтвердить",
++    scmFetch: "Получить",
++    scmFetchFrom: "Получить из…",
++    scmPull: "Получить и объединить",
++    scmPullRebase: "Получить и перебазировать",
++    scmPush: "Отправить",
++    scmPushTo: "Отправить в…",
++    scmPushWithLease: "Принудительно отправить с проверкой версии…",
++  },
+ } as const;
+ 
+ export type CopyKey = keyof (typeof COPY_TABLES)["en"];
+diff --git a/views-src/src/lib/appearance.ts b/views-src/src/lib/appearance.ts
+index fdd642b..2928e82 100644
+--- a/views-src/src/lib/appearance.ts
++++ b/views-src/src/lib/appearance.ts
+@@ -8,6 +8,7 @@
+  * 同时保留事件订阅，便于将来宿主补上或本页被放进独立窗口时立刻生效。
+  */
+ 
++import type { Locale } from "../i18n";
+ import { invoke, on } from "./bridge";
+ 
+ export type Appearance = {
+@@ -17,7 +18,7 @@ export type Appearance = {
+ };
+ 
+ export type Base = "light" | "dark";
+-export type Locale = "en" | "zh";
++export type { Locale } from "../i18n";
+ 
+ const POLL_MS = 2000;
+ 
+@@ -28,6 +29,7 @@ export function baseOf(appearance: Appearance | null): Base {
+ 
+ export function localeOf(appearance: Appearance | null): Locale {
+   const tag = String(appearance?.locale ?? navigator.language ?? "").toLowerCase();
++  if (/^ru(?:[-_]|$)/u.test(tag)) return "ru";
+   return tag.startsWith("zh") ? "zh" : "en";
+ }
+ 
+@@ -52,7 +54,7 @@ export function watchAppearance(
+     if (key === last) return;
+     last = key;
+     applyBase(base);
+-    document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
++    document.documentElement.lang = locale === "zh" ? "zh-CN" : locale;
+     onChange(appearance ?? {}, base, locale);
+   };
+ 
+diff --git a/views-src/src/lib/format.ts b/views-src/src/lib/format.ts
+index 8400a51..3cbd2dd 100644
+--- a/views-src/src/lib/format.ts
++++ b/views-src/src/lib/format.ts
+@@ -8,7 +8,7 @@ export function formatSize(bytes?: number): string {
+ export function formatTime(ms?: number, locale = "en"): string {
+   if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+   try {
+-    return new Date(ms).toLocaleString(locale === "zh" ? "zh-CN" : "en-US", {
++    return new Date(ms).toLocaleString(locale === "zh" ? "zh-CN" : locale === "ru" ? "ru-RU" : "en-US", {
+       year: "numeric",
+       month: "short",
+       day: "numeric",
+diff --git a/views-src/verify-git.mjs b/views-src/verify-git.mjs
+index 390f73f..c6e86eb 100644
+--- a/views-src/verify-git.mjs
++++ b/views-src/verify-git.mjs
+@@ -17,6 +17,7 @@
+  * 用法：pnpm verify:git
+  */
+ 
++import assert from "node:assert/strict";
+ import { build } from "esbuild";
+ import { execFileSync } from "node:child_process";
+ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
+@@ -267,6 +268,9 @@ check("整棵树都没加载时是 null", lookupGit(new Map(), "src/a.ts") === n
+ // 中英文案必须一一对齐：少一个中文键，界面上会突然冒一句英文，而 tsc 抓不到。
+ const enKeys = Object.keys(COPY_TABLES.en);
+ const zhKeys = Object.keys(COPY_TABLES.zh);
++assert.deepEqual(Object.keys(COPY_TABLES.ru).sort(), [...enKeys].sort());
++const placeholders = (value) => [...value.matchAll(/\{(\w+)\}/g)].map((item) => item[1]).sort();
++for (const key of enKeys) assert.deepEqual(placeholders(COPY_TABLES.ru[key]), placeholders(COPY_TABLES.en[key]), key);
+ const missingZh = enKeys.filter((key) => !zhKeys.includes(key));
+ const missingEn = zhKeys.filter((key) => !enKeys.includes(key));
+ check("中英文案键完全对齐", missingZh.length === 0 && missingEn.length === 0, `zh 缺 ${missingZh.join(",")}；en 缺 ${missingEn.join(",")}`);
