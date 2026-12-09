@@ -573,7 +573,7 @@ export const tr = {
     usageThroughput: "{{count}} token/sn",
     usageThroughputEstimated: "≈ {{count}} token/sn",
     usageThroughputUnavailable: "—",
-    usageSessionTime: "Toplam oturum süresi",
+    usageSessionTime: "Oturum tarih aralığı",
     usageNetworkRequest: "Ağ isteği süresi",
     usageNetworkRequestHelp: "Model isteğinin gönderilmesiyle ilk yanıt olayı arasındaki süre; ağ ve sağlayıcı beklemesini içerir. Ayrı zaman bilgisi olmayan eski mesajlar dahil edilmez.",
     usageModelResponse: "Model yanıt süresi",

@@ -579,7 +579,7 @@ export const ru: EnglishCatalog = {
     usageThroughput: "{{count}} ток./с",
     usageThroughputEstimated: "≈ {{count}} ток./с",
     usageThroughputUnavailable: "—",
-    usageSessionTime: "Общая длительность сессии",
+    usageSessionTime: "Период сессии",
     usageNetworkRequest: "Сетевой запрос",
     usageNetworkRequestHelp: "Время от отправки запроса до первого события ответа. Сюда входят задержки сети и поставщика. Старые сообщения без отдельного замера не учитываются.",
     usageModelResponse: "Время ответа модели",

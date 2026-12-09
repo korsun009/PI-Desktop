@@ -47,3 +47,11 @@ sidebar. Import is a snapshot of the selected chats.
 Supported history includes messages, readable reasoning summaries, historical
 model labels when available, recognized tool activity and recoverable images.
 Encrypted provider-specific context and missing attachments cannot be restored.
+
+When Codex recorded usage, PI-Desktop preserves the request total and displays
+new input, cached input and output separately. The inspector uses the recorded
+context window when available. It can recover that field for earlier imports
+from the local Codex journal when the turn and request total match.
+
+The session period shows the creation and last update dates. Network, model and
+tool timings use measured values where available.

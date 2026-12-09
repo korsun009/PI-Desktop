@@ -14,6 +14,7 @@ import {
   type ModelConfigImportDraft,
   type Mode,
   type SessionThinkingLevel,
+  type UiMessage,
 } from "@pi-desktop/shared";
 import {
   convertSession,
@@ -21,6 +22,7 @@ import {
   scanModelConfigs,
 } from "../importers";
 import { createSessionImportService } from "../importers/session-import-service";
+import { attachHistoricalCodexWindows } from "../importers/codex-history";
 import { getLanOrganization } from "../lan-webui/organization";
 import { readSidebarBackup, writeSidebarBackup } from "../sidebar-preferences";
 import { materializeImportedImages } from "../importers/imported-images";
@@ -40,6 +42,7 @@ type RuntimeSession = {
   providerId?: string;
   modelId?: string;
   thinkingLevel?: SessionThinkingLevel;
+  messages?: UiMessage[];
   [key: string]: unknown;
 };
 
@@ -363,9 +366,11 @@ export function registerSessionIpc({
         }),
         sessionCapabilityContext(),
       ]);
-      return result.session
-        ? { ...result, session: enrichSession(result.session, providers, defaults) }
-        : result;
+      if (!result.session) return result;
+      if (result.session.messages) {
+        result.session.messages = await attachHistoricalCodexWindows(id, result.session.messages);
+      }
+      return { ...result, session: enrichSession(result.session, providers, defaults) };
     },
   );
   handle(IPC.invoke.sessionCollaboration, async (input?: { sessionId?: unknown }) => {

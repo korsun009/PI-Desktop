@@ -138,9 +138,10 @@ function namedImageFallbacks(item: CodexObject, base: CodexItemMessage) {
  * image-bearing input events absent from that projection. */
 export async function readRollout(
   filePath: string,
-  summary: ExternalSessionSummary,
+  summary: Pick<ExternalSessionSummary, "createdAt">,
   indexed: boolean,
   firstUnindexedOrdinal?: number,
+  metadataOnly = false,
 ) {
   const messages: Array<{ index: number; message: ImportedUiMessage }> = [];
   const turns = new Map<string, CodexTurnContext>();
@@ -150,10 +151,11 @@ export async function readRollout(
   const calls = new Map<string, LegacyCall>();
   let currentTurn: string | undefined;
   const projectionEnd = indexed ? firstUnindexedOrdinal ?? Number.POSITIVE_INFINITY : 0;
-  const accept = indexed ? (line: string, ordinal: number) =>
-    ordinal >= projectionEnd || line.includes('"turn_context"') || line.includes('"task_started"') ||
+  const accept = indexed || metadataOnly ? (line: string, ordinal: number) =>
+    line.includes('"turn_context"') || line.includes('"task_started"') ||
     line.includes('"turn_started"') || line.includes('"token_count"') ||
-    line.includes('"userMessage"') || (line.includes('"role"') && line.includes('"user"')) : undefined;
+    (!metadataOnly && (ordinal >= projectionEnd || line.includes('"userMessage"') ||
+      (line.includes('"role"') && line.includes('"user"')))) : undefined;
 
   for await (const { row, ordinal: index } of rolloutRecords(filePath, accept)) {
     const payload = object(row.payload);
@@ -171,6 +173,7 @@ export async function readRollout(
       if (usage) turns.set(currentTurn, { ...turns.get(currentTurn), usage });
       continue;
     }
+    if (metadataOnly) continue;
 
     const item = responseItem(row);
     if (!item) continue;

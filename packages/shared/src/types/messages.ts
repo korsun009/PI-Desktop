@@ -35,6 +35,8 @@ export type MessageUsage = UsageProvenance & {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   reasoningTokens?: number;
+  /** Context window recorded for this historical provider request. */
+  contextWindowTokens?: number;
   totalTokens: number;
   cost?: MessageUsageCost;
   aggregation?: "operation" | "aggregate";

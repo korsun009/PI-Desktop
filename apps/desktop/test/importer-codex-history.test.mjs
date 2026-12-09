@@ -180,6 +180,11 @@ test("converts SQLite items in source order using per-turn rollout models", asyn
     await writeRollout(rollout, [
       record("session_meta", { id: rootId, cwd: "/repo" }),
       record("turn_context", { turn_id: "turn-1", model: "model-a", effort: "medium" }),
+      record("turn_context", { turn_id: "turn-1", effort: "medium" }),
+      record("event_msg", { type: "token_count", info: { model_context_window: 258400, last_token_usage: {
+        input_tokens: 183303, cached_input_tokens: 181120, output_tokens: 2768,
+        reasoning_output_tokens: 997, total_tokens: 186071,
+      } } }),
       record("turn_context", { turn_id: "turn-2", model: "model-b", effort: "high" }),
     ]);
     const db = new DatabaseSync(join(root, "thread_history_1.sqlite"));
@@ -230,10 +235,22 @@ test("converts SQLite items in source order using per-turn rollout models", asyn
     assert.equal(messages[1].turnId, "turn-1");
     assert.equal(messages[2].toolStatus, "error");
     assert.equal(messages[2].content, "fixture output");
+    assert.equal(messages[2].toolCompletedAt, undefined);
     assert.equal(messages[3].thinking, "Visible summary");
     assert.equal(messages[3].thinkingDisplayOnly, true);
     assert.equal(messages[3].content, "");
     assert.equal(messages[4].createdAt, "2026-03-08T12:00:00.127Z");
+    assert.deepEqual(messages[4].usage, {
+      inputTokens: 2183, cacheReadTokens: 181120, outputTokens: 2768,
+      totalTokens: 186071, reasoningTokens: 997, contextWindowTokens: 258400,
+    });
+    assert.equal(messages[1].usage, undefined);
+    const { attachHistoricalCodexWindows } = await import("../electron/main/importers/codex-history.ts");
+    const previous = { ...messages[4], usage: { ...messages[4].usage, contextWindowTokens: undefined } };
+    const live = { ...previous, id: "live", usage: { ...previous.usage, usageOrigin: "pi" } };
+    const differentRequest = { ...previous, id: "different-request", usage: { ...previous.usage, totalTokens: 200000 } };
+    const restored = await attachHistoricalCodexWindows(session.id, [previous, live, differentRequest], root);
+    assert.deepEqual(restored.map((row) => row.usage.contextWindowTokens), [258400, undefined, undefined]);
     assert.equal(messages[5].toolName, "webSearch");
     assert.deepEqual(messages[6].sourceImages, [{ dataUrl: "data:image/png;base64,AAAA" }]);
     assert.doesNotMatch(messages[6].content, /AAAA/);

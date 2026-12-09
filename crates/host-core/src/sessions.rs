@@ -1822,7 +1822,7 @@ pub(crate) fn get_session_with_snapshot(
     // renderer window may additionally request a display cap so a single
     // pasted or tool-produced multi-megabyte message never crosses the UI IPC
     // boundary. The uncapped path remains lossless for model reconstruction.
-    let messages: Vec<UiMessage> = match options.content_limit {
+    let mut messages: Vec<UiMessage> = match options.content_limit {
         Some(limit) => records
             .into_iter()
             .map(|record| {
@@ -1841,6 +1841,23 @@ pub(crate) fn get_session_with_snapshot(
             .collect(),
         None => records.into_iter().map(record_to_ui).collect(),
     };
+    if id.starts_with("import-codex-") {
+        // Earlier imports retained Codex's inclusive input counter. The wire
+        // format here expects cache reads in a separate bucket. Correct the
+        // unambiguous old shape in memory, leaving the original transcript intact.
+        for usage in messages.iter_mut().filter_map(|message| message.usage.as_mut()) {
+            if let Some(cached) = usage.cache_read_tokens {
+                if usage.accounting.is_empty()
+                    && cached > 0
+                    && cached <= usage.input_tokens
+                    && usage.cache_write_tokens.unwrap_or(0) == 0
+                    && usage.input_tokens.checked_add(usage.output_tokens) == Some(usage.total_tokens)
+                {
+                    usage.input_tokens -= cached;
+                }
+            }
+        }
+    }
     let plan_calls: Vec<&str> = messages
         .iter()
         .filter(|message| {
@@ -5512,6 +5529,37 @@ mod tests {
                 .as_deref(),
             Some(canonical.as_str())
         );
+    }
+
+    #[test]
+    fn normalizes_old_codex_usage_when_reading_without_reimporting() {
+        let db = test_db();
+        let mut message = user_msg("historical-answer", "answer", "2025-01-01T00:00:01Z");
+        message.role = "assistant".into();
+        message.usage = Some(serde_json::from_value(json!({
+            "inputTokens": 183303, "cacheReadTokens": 181120, "outputTokens": 2768,
+            "totalTokens": 186071,
+        })).unwrap());
+        let canonical = serde_json::from_value(json!({
+            "inputTokens": 2183, "cacheReadTokens": 181120, "outputTokens": 2768,
+            "totalTokens": 186071,
+        })).unwrap();
+        let mut next = message.clone();
+        next.id = "new-format".into();
+        next.usage = Some(canonical);
+        for (id, expected) in [("import-codex-abc", 2183), ("other-session", 183303)] {
+            let summary = SessionSummary {
+                id: id.into(), title: "Imported".into(), message_count: 2,
+                project_path: None, model_id: None, provider_id: None,
+                mode: "agent".into(), thinking_level: "off".into(), permission_mode: "inherit".into(),
+                scheduled_run: false, fast_mode: false, worktree: None,
+                created_at: "2025-01-01T00:00:00Z".into(), updated_at: "2025-01-02T00:00:00Z".into(),
+            };
+            assert!(import_session(&db, &summary, &[message.clone(), next.clone()]).unwrap());
+            let detail = get_session(&db, id).unwrap().unwrap();
+            assert_eq!(detail.messages[0].usage.as_ref().unwrap().input_tokens, expected);
+            assert_eq!(detail.messages[1].usage.as_ref().unwrap().input_tokens, 2183);
+        }
     }
 
     #[test]

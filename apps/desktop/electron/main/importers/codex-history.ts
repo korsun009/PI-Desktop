@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import type { UiMessage } from "@pi-desktop/shared";
 import { stripWinLongPrefix } from "../path-utils";
 import { convertCodexItem, enrichCodexMessages, itemTime, legacySyntheticText, userText } from "./codex-items";
 import { codexUserPromptKey, readRollout, scanRollout } from "./codex-rollout";
@@ -25,9 +26,58 @@ import { importedSessionId, truncateTitle } from "./types";
 const STATE_DB = "state_5.sqlite";
 const HISTORY_DB = "thread_history_1.sqlite";
 const EPOCH = new Date(0).toISOString();
+type CodexWindow = { tokens: number; totalTokens: number };
+const codexWindows = new Map<string, Promise<Map<string, CodexWindow>>>();
 
 export function codexHistoryRoot(): string {
   return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
+}
+
+/** Restore source windows for sessions imported before the usage schema kept this field. */
+export async function attachHistoricalCodexWindows(
+  sessionId: string,
+  messages: UiMessage[],
+  root = codexHistoryRoot(),
+): Promise<UiMessage[]> {
+  const id = sessionId.startsWith("import-codex-") ? sessionId.slice("import-codex-".length) : "";
+  if (!id) return messages;
+  const needsWindow = (message: UiMessage) => Boolean(message.turnId && message.usage &&
+    !message.usage.usageOrigin && !message.usage.contextWindowTokens);
+  if (!messages.some(needsWindow)) return messages;
+
+  const key = path.join(root, id);
+  let pending = codexWindows.get(key);
+  if (!pending) {
+    pending = readCodexWindows(root, id).catch(() => new Map());
+    if (codexWindows.size >= 24) codexWindows.delete(codexWindows.keys().next().value!);
+    codexWindows.set(key, pending);
+  }
+  const windows = await pending;
+  return messages.map((message) => {
+    const usage = message.usage;
+    const window = message.turnId && needsWindow(message) ? windows.get(message.turnId) : undefined;
+    return !window || !usage || window.totalTokens !== usage.totalTokens ? message : {
+      ...message, usage: { ...usage, contextWindowTokens: window.tokens },
+    };
+  });
+}
+
+async function readCodexWindows(root: string, id: string): Promise<Map<string, CodexWindow>> {
+  const indexed = await readCodexDatabase(path.join(root, STATE_DB), (db) =>
+    string(db.prepare("SELECT rollout_path FROM threads WHERE id=?").get(id)?.rollout_path));
+  const found = indexed ? await sourceRollout(root, indexed) ??
+    await sourceRollout(root, `${indexed}.zst`) : undefined;
+  const alternate = found ? undefined : (await listRollouts(root)).files.find(({ filePath }) => archiveFileId(filePath) === id);
+  const file = found ?? (alternate ? await sourceRollout(root, alternate.filePath) : undefined);
+  const windows = new Map<string, CodexWindow>();
+  if (!file) return windows;
+  const { turns } = await readRollout(file, { createdAt: EPOCH }, true, undefined, true);
+  for (const [turnId, { usage }] of turns) {
+    if (usage?.contextWindowTokens) {
+      windows.set(turnId, { tokens: usage.contextWindowTokens, totalTokens: usage.totalTokens });
+    }
+  }
+  return windows;
 }
 
 async function stateSummaries(root: string) {
@@ -186,8 +236,7 @@ async function indexedMessages(root: string, summary: ExternalSessionSummary) {
     const statement = db.prepare(`
       SELECT i.turn_id, i.item_id, i.item_json, i.rollout_ordinal,
         ${optional.map((name) => item.has(name) ? `i.${name}` : `NULL AS ${name}`).join(", ")},
-        ${selectTurn("started_at")} AS turn_started_at,
-        ${selectTurn("completed_at")} AS turn_completed_at
+        ${selectTurn("started_at")} AS turn_started_at
       FROM thread_items i
       ${joinTurns ? "LEFT JOIN thread_turns t ON i.thread_id = t.thread_id AND i.turn_id = t.turn_id" : ""}
       WHERE i.thread_id = ?
@@ -216,7 +265,7 @@ async function indexedMessages(root: string, summary: ExternalSessionSummary) {
       if (message) {
         ids.add(id);
         if (message.role === "tool") {
-          message.toolCompletedAt = iso(row.completed_at_ms ?? toMillis(row.turn_completed_at));
+          message.toolCompletedAt = iso(row.completed_at_ms);
           const startedAt = number(row.started_at_ms);
           const completedAt = number(row.completed_at_ms);
           if (message.toolDurationMs === undefined && startedAt !== undefined && completedAt !== undefined) {

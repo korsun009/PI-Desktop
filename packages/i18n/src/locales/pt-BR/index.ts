@@ -564,7 +564,7 @@ export const ptBR = {
     usageThroughput: "{{count}} tokens/s",
     usageThroughputEstimated: "≈ {{count}} tokens/s",
     usageThroughputUnavailable: "—",
-    usageSessionTime: "Tempo total da sessão",
+    usageSessionTime: "Período da sessão",
     usageNetworkRequest: "Solicitação de rede",
     usageNetworkRequestHelp: "Tempo entre o envio da solicitação ao modelo e o primeiro evento de resposta, incluindo a espera da rede e do provedor. Mensagens antigas sem tempos separados não são incluídas.",
     usageModelResponse: "Tempo de resposta do modelo",

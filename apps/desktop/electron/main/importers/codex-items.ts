@@ -101,24 +101,32 @@ export function userText(item: CodexObject): string | undefined {
 }
 
 export function readTurnContext(payload: CodexObject): CodexTurnContext {
+  const modelId = string(payload.model) ?? string(object(payload.model)?.id);
+  const reasoningEffort = string(payload.effort ?? payload.reasoning_effort);
   return {
-    modelId: string(payload.model) ?? string(object(payload.model)?.id),
-    reasoningEffort: string(payload.effort ?? payload.reasoning_effort),
+    ...(modelId ? { modelId } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
   };
 }
 
 export function readTurnUsage(payload: CodexObject): MessageUsage | undefined {
-  const usage = object(object(payload.info)?.last_token_usage);
+  const info = object(payload.info);
+  const usage = object(info?.last_token_usage);
   if (!usage) return undefined;
   const inputTokens = number(usage.input_tokens);
   const outputTokens = number(usage.output_tokens);
   if (inputTokens === undefined || outputTokens === undefined) return undefined;
+  // Codex counts cache reads inside input_tokens; PI-Desktop stores them separately.
+  const cached = number(usage.cached_input_tokens);
+  const cacheReadTokens = cached === undefined ? undefined : Math.min(Math.max(0, cached), inputTokens);
+  const contextWindowTokens = number(info?.model_context_window);
   return {
-    inputTokens,
+    inputTokens: inputTokens - (cacheReadTokens ?? 0),
     outputTokens,
     totalTokens: number(usage.total_tokens) ?? inputTokens + outputTokens,
-    cacheReadTokens: number(usage.cached_input_tokens),
+    cacheReadTokens,
     reasoningTokens: number(usage.reasoning_output_tokens),
+    ...(contextWindowTokens && contextWindowTokens > 0 ? { contextWindowTokens } : {}),
   };
 }
 
