@@ -21,6 +21,7 @@ pub use history_mutations::{
 };
 mod model_system;
 mod usage;
+pub(crate) use usage::normalize_codex_usage_records;
 pub use usage::{record_usage, session_usage_cost};
 
 pub const MODES: [&str; 3] = ["plan", "goal", "agent"];
@@ -423,7 +424,7 @@ pub struct SearchHit {
 /// "Ñö..." entry) would slip past ASCII-case-insensitive matching (#1755).
 /// Keep this in sync with `LEGACY_DEFAULT_TITLES` in
 /// `apps/desktop/src/lib/session-title-utils.ts`.
-const PLACEHOLDER_TITLES: [&str; 19] = [
+const PLACEHOLDER_TITLES: [&str; 21] = [
     "",
     "new task",
     "new chat",
@@ -443,6 +444,8 @@ const PLACEHOLDER_TITLES: [&str; 19] = [
     "neuer chat",
     "nuevo chat",
     "nouvelle discussion",
+    "новая задача",
+    "новый чат",
 ];
 
 fn is_default_title(title: &str) -> bool {
@@ -645,10 +648,19 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
         _ => Vec::new(),
     };
     let meta = record.meta.unwrap_or(Value::Null);
-    let turn_id = meta.get("turnId").and_then(Value::as_str).map(str::to_string);
-    let source_item_id = meta.get("sourceItemId").and_then(Value::as_str).map(str::to_string);
+    let turn_id = meta
+        .get("turnId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let source_item_id = meta
+        .get("sourceItemId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let thinking_display_only = meta.get("thinkingDisplayOnly").and_then(Value::as_bool);
-    let reasoning_effort = meta.get("reasoningEffort").and_then(Value::as_str).map(str::to_string);
+    let reasoning_effort = meta
+        .get("reasoningEffort")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let model_system = meta.get("modelSystem").cloned();
     let provider_replay = meta.get("providerReplay").cloned();
     let command = meta
@@ -693,17 +705,7 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             accounting: value
                 .as_object()?
                 .iter()
-                .filter(|(key, _)| {
-                    !matches!(
-                        key.as_str(),
-                        "inputTokens"
-                            | "outputTokens"
-                            | "cacheReadTokens"
-                            | "cacheWriteTokens"
-                            | "reasoningTokens"
-                            | "totalTokens"
-                    )
-                })
+                .filter(|(key, _)| !usage::TOKENS.contains(&key.as_str()))
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
         })
@@ -1795,7 +1797,7 @@ pub(crate) fn get_session_with_snapshot(
         None
     };
     let (
-        records,
+        mut records,
         compactions,
         message_start,
         has_more_before,
@@ -1822,7 +1824,8 @@ pub(crate) fn get_session_with_snapshot(
     // renderer window may additionally request a display cap so a single
     // pasted or tool-produced multi-megabyte message never crosses the UI IPC
     // boundary. The uncapped path remains lossless for model reconstruction.
-    let mut messages: Vec<UiMessage> = match options.content_limit {
+    normalize_codex_usage_records(id, &mut records);
+    let messages: Vec<UiMessage> = match options.content_limit {
         Some(limit) => records
             .into_iter()
             .map(|record| {
@@ -1841,23 +1844,6 @@ pub(crate) fn get_session_with_snapshot(
             .collect(),
         None => records.into_iter().map(record_to_ui).collect(),
     };
-    if id.starts_with("import-codex-") {
-        // Earlier imports retained Codex's inclusive input counter. The wire
-        // format here expects cache reads in a separate bucket. Correct the
-        // unambiguous old shape in memory, leaving the original transcript intact.
-        for usage in messages.iter_mut().filter_map(|message| message.usage.as_mut()) {
-            if let Some(cached) = usage.cache_read_tokens {
-                if usage.accounting.is_empty()
-                    && cached > 0
-                    && cached <= usage.input_tokens
-                    && usage.cache_write_tokens.unwrap_or(0) == 0
-                    && usage.input_tokens.checked_add(usage.output_tokens) == Some(usage.total_tokens)
-                {
-                    usage.input_tokens -= cached;
-                }
-            }
-        }
-    }
     let plan_calls: Vec<&str> = messages
         .iter()
         .filter(|message| {
@@ -1999,6 +1985,7 @@ pub fn fork_session_through(
         source_records.truncate(position + 1);
     }
     let source_compactions = transcripts::read_compactions(db.data_dir(), source_id)?;
+    normalize_codex_usage_records(source_id, &mut source_records);
     let (mut records, message_ids, tool_call_ids) = clone_records_for_fork(source_records);
     // Each checkpoint is remapped on its own: a message-scoped fork can cut the
     // anchor of a later checkpoint while the earlier ones stay intact.
@@ -3146,13 +3133,6 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
             .into_iter()
             .filter(|record| compaction_valid_for_records(record, &records))
             .collect();
-    transcripts::write_transcript_with_compactions(
-        db.data_dir(),
-        session_id,
-        &session_created,
-        &records,
-        &compactions,
-    )?;
     let conn = db.conn();
     // A rewrite reseats every index row, so the turn each surviving message was
     // produced in has to be carried across it. Dropping it here cost the whole
@@ -3187,6 +3167,16 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
     }
     tx.prepare_cached("UPDATE sessions SET last_seq = ?1, updated_at = ?2 WHERE id = ?3")?
         .execute(params![records.len() as i64, now_ms(), session_id])?;
+    // Stage the index before replacing the file. A rejected row keeps the old
+    // transcript, and a failed file replacement rolls the uncommitted index
+    // back. Keep the durable transcript ahead of the committed search index.
+    transcripts::write_transcript_with_compactions(
+        db.data_dir(),
+        session_id,
+        &session_created,
+        &records,
+        &compactions,
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -4656,6 +4646,19 @@ mod tests {
         assert!(is_default_title("Nouvelle discussion"));
         assert!(!is_default_title("real session name"));
     }
+
+    #[test]
+    fn new_russian_session_titles_can_be_generated() {
+        let db = test_db();
+        for placeholder in ["Новая задача", "Новый чат"] {
+            let session =
+                create_session(&db, Some(placeholder.into()), None, None, None, None).unwrap();
+            assert!(
+                set_automatic_session_title(&db, &session.id, placeholder, "Generated").unwrap()
+            );
+        }
+    }
+
     use crate::workspace::simple_canonicalize;
 
     fn test_db() -> Database {
@@ -5536,29 +5539,63 @@ mod tests {
         let db = test_db();
         let mut message = user_msg("historical-answer", "answer", "2025-01-01T00:00:01Z");
         message.role = "assistant".into();
-        message.usage = Some(serde_json::from_value(json!({
-            "inputTokens": 183303, "cacheReadTokens": 181120, "outputTokens": 2768,
-            "totalTokens": 186071,
-        })).unwrap());
+        message.usage = Some(
+            serde_json::from_value(json!({
+                "inputTokens": 183303, "cacheReadTokens": 181120, "outputTokens": 2768,
+                "totalTokens": 186071,
+            }))
+            .unwrap(),
+        );
         let canonical = serde_json::from_value(json!({
             "inputTokens": 2183, "cacheReadTokens": 181120, "outputTokens": 2768,
             "totalTokens": 186071,
-        })).unwrap();
+        }))
+        .unwrap();
         let mut next = message.clone();
         next.id = "new-format".into();
         next.usage = Some(canonical);
         for (id, expected) in [("import-codex-abc", 2183), ("other-session", 183303)] {
             let summary = SessionSummary {
-                id: id.into(), title: "Imported".into(), message_count: 2,
-                project_path: None, model_id: None, provider_id: None,
-                mode: "agent".into(), thinking_level: "off".into(), permission_mode: "inherit".into(),
-                scheduled_run: false, fast_mode: false, worktree: None,
-                created_at: "2025-01-01T00:00:00Z".into(), updated_at: "2025-01-02T00:00:00Z".into(),
+                id: id.into(),
+                title: "Imported".into(),
+                message_count: 2,
+                project_path: None,
+                model_id: None,
+                provider_id: None,
+                mode: "agent".into(),
+                thinking_level: "off".into(),
+                permission_mode: "inherit".into(),
+                scheduled_run: false,
+                fast_mode: false,
+                worktree: None,
+                created_at: "2025-01-01T00:00:00Z".into(),
+                updated_at: "2025-01-02T00:00:00Z".into(),
             };
             assert!(import_session(&db, &summary, &[message.clone(), next.clone()]).unwrap());
             let detail = get_session(&db, id).unwrap().unwrap();
-            assert_eq!(detail.messages[0].usage.as_ref().unwrap().input_tokens, expected);
-            assert_eq!(detail.messages[1].usage.as_ref().unwrap().input_tokens, 2183);
+            assert_eq!(
+                detail.messages[0].usage.as_ref().unwrap().input_tokens,
+                expected
+            );
+            assert_eq!(
+                detail.messages[1].usage.as_ref().unwrap().input_tokens,
+                2183
+            );
+
+            let ForkSessionResult::Created(fork) =
+                fork_session_through(&db, id, None, None).unwrap()
+            else {
+                panic!("the imported chat should be forkable");
+            };
+            let detail = get_session(&db, &fork.summary.id).unwrap().unwrap();
+            assert_eq!(
+                detail.messages[0].usage.as_ref().unwrap().input_tokens,
+                expected
+            );
+            assert_eq!(
+                detail.messages[1].usage.as_ref().unwrap().input_tokens,
+                2183
+            );
         }
     }
 

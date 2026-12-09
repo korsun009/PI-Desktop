@@ -50,6 +50,7 @@ import type { IpcRegistrar } from "./types";
 import type { createTraySessions } from "../tray-sessions";
 
 import { registerLanWebUiIpc } from "../lan-webui/ipc";
+import { createRendererIpcAccess } from "../renderer-access";
 
 export type RegisterIpcDependencies = {
   isQuitting: () => boolean;
@@ -217,6 +218,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   } = dependencies;
 
 
+  const rendererAccess = createRendererIpcAccess({
+    getMainWindow,
+    getPluginLauncherWindow,
+    isLiveVoiceWidget: liveVoiceWidget?.owns,
+  });
   const ipcHandlers = new Map<string, (...args: any[]) => Promise<any>>();
   const handle = (channel: string, fn: (...args: any[]) => Promise<any>) => {
     const handler = async (...args: any[]) => {
@@ -229,8 +235,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     // session is owned by a paired remote host is served over RACP-WS; every
     // other call (and every internal invoke, which never reaches this wrapper)
     // runs the existing local handler byte-for-byte unchanged.
-    ipcMain.handle(channel, async (_event, ...args) =>
+    ipcMain.handle(channel, async (event, ...args) =>
       wrap(async () => {
+        rendererAccess.assertCanInvoke(event, channel);
         const router = getBackendRouter?.();
         if (router) {
           const outcome = await router.route(channel, args);
@@ -245,15 +252,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     fn: (event: IpcMainInvokeEvent, ...args: any[]) => Promise<any>,
   ) => {
     ipcMain.handle(channel, async (event, ...args) =>
-      wrap(() => fn(event, ...args)),
+      wrap(async () => {
+        rendererAccess.assertCanInvoke(event, channel);
+        return fn(event, ...args);
+      }),
     );
-  };
-  const assertMainWindowSender = (event: IpcMainInvokeEvent): void => {
-    if (event.sender.id !== getMainWindow()?.webContents.id) {
-      throw Object.assign(new Error("renderer is not the main window"), {
-        errorCode: "PERMISSION_DENIED",
-      });
-    }
   };
 
   const optionalWorkspaceRoot = async (): Promise<string | null> => {
@@ -273,7 +276,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     ipcMain,
     handle,
     handleWithEvent,
-    assertMainWindowSender,
+    assertMainWindowSender: rendererAccess.assertMainWindowSender,
   };
 
   registerAppIpc({

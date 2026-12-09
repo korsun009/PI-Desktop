@@ -41,6 +41,15 @@ impl PluginManager {
 
             let manifest = Self::read_manifest(&extracted_root)?;
             self.ensure_storage_identity_free(&manifest.id)?;
+            let granted = opts
+                .granted_permissions
+                .clone()
+                .unwrap_or_else(|| manifest.permissions.clone());
+            for required in &manifest.permissions {
+                if !granted.iter().any(|g| g == required) {
+                    bail!("PLUGIN_PERMISSION_DENIED: missing grant for {required}");
+                }
+            }
             let existing = self.get(&manifest.id);
             let upgraded = existing
                 .as_ref()
@@ -81,16 +90,6 @@ impl PluginManager {
             fs::create_dir_all(self.data_dir_for(&manifest.id))?;
 
             let now = Utc::now().to_rfc3339();
-            let granted = opts
-                .granted_permissions
-                .clone()
-                .unwrap_or_else(|| manifest.permissions.clone());
-            for required in &manifest.permissions {
-                if !granted.iter().any(|g| g == required) {
-                    bail!("PLUGIN_PERMISSION_DENIED: missing grant for {required}");
-                }
-            }
-
             let summary = PluginSummary {
                 id: manifest.id.clone(),
                 name: manifest.name.clone(),

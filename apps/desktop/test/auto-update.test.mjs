@@ -102,6 +102,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   // The pure policy tests cover platform capability and portable defaults.
   assert.match(updaterSource, /resolveUpdateModePolicy/);
   assert.match(updaterSource, /resolveDefaultUpdatePreference/);
+  assert.match(updaterSource, /this\.allowPrerelease && platform === "win32"\s*\? "manual"/);
   assert.match(updaterSource, /supportsAutomaticUpdates/);
   assert.match(updaterSource, /piDistribution/);
   assert.match(updaterSource, /autoUpdater\.autoDownload = false/);
@@ -115,8 +116,8 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(updaterSource, /if \(!preferenceChanged\) return/);
   assert.match(
     updaterSource,
-    /allowPrerelease = false/,
-    "prerelease installs must still track the stable GitHub latest release",
+    /allowPrerelease = this\.allowPrerelease/,
+    "fork beta builds enable prerelease discovery",
   );
   assert.match(updaterSource, /quitAndInstall/);
   assert.match(
@@ -141,7 +142,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(updaterSource, /autoUpdater\.on\("error"/);
   assert.match(
     updaterSource,
-    /github\.com\/vastsa\/PI-Desktop\/releases/,
+    /github\.com\/korsun009\/PI-Desktop\/releases/,
     "releases fallback URL",
   );
   assert.match(
@@ -257,8 +258,13 @@ test("packaging publishes an electron-updater feed for GitHub Releases", async (
   const pkg = JSON.parse(pkgSource);
   assert.ok(pkg.dependencies["electron-updater"], "electron-updater dependency");
   assert.equal(pkg.build.publish[0].provider, "github");
-  assert.equal(pkg.build.publish[0].owner, "vastsa");
+  assert.equal(pkg.build.publish[0].owner, "korsun009");
   assert.equal(pkg.build.publish[0].repo, "PI-Desktop");
+  assert.deepEqual(pkg.build.electronFuses, {
+    enableNodeCliInspectArguments: false,
+    enableEmbeddedAsarIntegrityValidation: true,
+    onlyLoadAppFromAsar: true,
+  });
   const windowsUpdateConfigResource = pkg.build.win.extraResources.find(
     ({ from }) => from === "resources/app-update.yml",
   );

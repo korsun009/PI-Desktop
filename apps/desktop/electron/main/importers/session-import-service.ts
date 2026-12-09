@@ -100,8 +100,10 @@ export function createSessionImportService(deps: Dependencies) {
               continue;
             }
             const converted = await deps.convert(source);
-            converted.session.projectPath = projectPath;
             const attachmentWarnings = await deps.prepareAttachments?.(deps.dataDir, converted, source.codexSource?.root);
+            // Staging reads from the source project. The folder selection only
+            // changes where the saved session belongs in PI-Desktop.
+            converted.session.projectPath = projectPath;
             const missingAttachments = attachmentWarnings
               ? attachmentWarnings.missing + attachmentWarnings.unsupported + attachmentWarnings.unreadable
               : 0;

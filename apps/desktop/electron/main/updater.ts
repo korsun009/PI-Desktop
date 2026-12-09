@@ -1,10 +1,9 @@
 /**
  * App auto-update via electron-updater against GitHub Releases.
  *
- * The feed (latest*.yml + installers) is attached to each GitHub Release by
- * .github/workflows/release.yml. Discovery always tracks the latest stable
- * release (`allowPrerelease = false`) so RC installs still graduate to newer
- * stables. Delivery mode per install:
+ * The fork publishes update metadata with the installer. Beta builds follow
+ * the fork's beta releases; stable builds follow its stable channel.
+ * Delivery mode per install:
  *  - Windows NSIS / Linux AppImage / packaged macOS → full in-app flow: silent
  *    background download, "restart to update" prompt, install-on-quit fallback.
  *  - Windows ZIP / legacy portable (`piDistribution = "zip"` or
@@ -72,7 +71,7 @@ function createRelocatedUpdater(
   return platform === "win32" ? new RelocatedNsisUpdater(baseCachePath) : null;
 }
 
-export const RELEASES_URL = "https://github.com/vastsa/PI-Desktop/releases/latest";
+export const RELEASES_URL = "https://github.com/korsun009/PI-Desktop/releases";
 
 const AUTO_CHECK_INITIAL_DELAY_MS = 15_000;
 const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -117,6 +116,7 @@ export class AppUpdaterController {
   private readonly logger: Logger;
   private readonly send: (channel: string, payload: unknown) => void;
   private readonly getLocale: () => string | null | undefined;
+  private readonly allowPrerelease: boolean;
   private readonly platform: NodeJS.Platform;
   private readonly isPackaged: boolean;
   private readonly env: NodeJS.ProcessEnv;
@@ -196,6 +196,7 @@ export class AppUpdaterController {
     this.logger = options.logger;
     this.send = options.send;
     this.getLocale = options.getLocale ?? (() => "en");
+    this.allowPrerelease = /-beta(?:\.|$)/.test(options.currentVersion);
     const platform = options.platform ?? process.platform;
     const isPackaged = options.isPackaged ?? app.isPackaged;
     const distribution =
@@ -207,12 +208,16 @@ export class AppUpdaterController {
     this.isPackaged = isPackaged;
     this.env = process.env;
     this.distribution = distribution;
-    this.defaultPreference = resolveDefaultUpdatePreference(
-      platform,
-      isPackaged,
-      this.env,
-      distribution,
-    );
+    // This fork's Windows previews are distributed without Authenticode.
+    // Keep their default as a notification with an explicit installer download.
+    this.defaultPreference = this.allowPrerelease && platform === "win32"
+      ? "manual"
+      : resolveDefaultUpdatePreference(
+          platform,
+          isPackaged,
+          this.env,
+          distribution,
+        );
     this.preference = this.defaultPreference;
     this.automaticSupported = supportsAutomaticUpdates(
       platform,
@@ -497,12 +502,7 @@ export class AppUpdaterController {
     // Do not let cached updates download or install before Host preferences load.
     this.autoUpdater.autoDownload = false;
     this.autoUpdater.autoInstallOnAppQuit = false;
-    // electron-updater defaults allowPrerelease=true when the installed
-    // version has a prerelease component (e.g. 0.2.0-rc.6). That pins the
-    // GitHub provider to the same custom channel ("rc") and never offers a
-    // newer stable release such as 0.2.2. Always track GitHub's latest
-    // stable release so RC installs can graduate to stable.
-    this.autoUpdater.allowPrerelease = false;
+    this.autoUpdater.allowPrerelease = this.allowPrerelease;
     // Only automatic mode may install on quit; manual mode never hands an
     // installer a no-install/portable directory.
     this.autoUpdater.logger = {

@@ -93,6 +93,25 @@ test("lists the indexed chats and unindexed archive without a 250-file cap", asy
   });
 });
 
+test("imports an archived rollout after its indexed active path became stale", async () => {
+  const { scanCodexHistory, convertCodexHistory } = await import("../electron/main/importers/codex-history.ts");
+  await fixture(async (root) => {
+    const active = join(root, "sessions", `rollout-${rootId}.jsonl`);
+    const archived = join(root, "archived_sessions", `rollout-${rootId}.jsonl.zst`);
+    stateDb(root, [[rootId, active, 0]]);
+    await writeRollout(archived, [
+      record("session_meta", { id: rootId, cwd: "/repo" }),
+      record("response_item", userItem("Saved before the archive move")),
+    ]);
+
+    const [chat] = (await scanCodexHistory(root)).sessions;
+    assert.equal(chat.archived, true);
+    assert.equal(chat.filePath, archived);
+    const imported = await convertCodexHistory(chat);
+    assert.deepEqual(imported.messages.map(({ content }) => content), ["Saved before the archive move"]);
+  });
+});
+
 test("lists user chats only and recovers missing titles from the index or rollout", async () => {
   const { scanCodexHistory } = await import("../electron/main/importers/codex-history.ts");
   await fixture(async (root) => {

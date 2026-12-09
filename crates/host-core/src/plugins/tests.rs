@@ -2711,6 +2711,42 @@ fn local_install(source: &str) -> InstallOptions {
 }
 
 #[test]
+fn a_rejected_grant_keeps_the_installed_version_and_files() {
+    let dir = tempdir().unwrap();
+    let id = "fixture.grants";
+    let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    let original = dir.path().join("original");
+    write_id_plugin(&original, id, "original");
+    mgr.install_from_path(original.to_str().unwrap(), local_install("installed"))
+        .unwrap();
+
+    let upgrade = dir.path().join("upgrade");
+    write_id_plugin(&upgrade, id, "upgrade");
+    let manifest = upgrade.join("manifest.json");
+    let mut details: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    details["version"] = json!("2.0.0");
+    details["permissions"] = json!(["ui.panel"]);
+    fs::write(manifest, details.to_string()).unwrap();
+    let error = mgr
+        .install_from_path(
+            upgrade.to_str().unwrap(),
+            InstallOptions {
+                granted_permissions: Some(Vec::new()),
+                ..local_install("installed")
+            },
+        )
+        .unwrap_err();
+
+    assert!(error.to_string().starts_with("PLUGIN_PERMISSION_DENIED"));
+    let mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    assert_eq!(mgr.get(id).unwrap().version, "1.0.0");
+    assert_eq!(
+        fs::read_to_string(mgr.installed_dir(id).join("main.js")).unwrap(),
+        "// original\n"
+    );
+}
+
+#[test]
 fn an_id_differing_only_in_case_cannot_take_over_an_installed_plugin() {
     let dir = tempdir().unwrap();
     let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);

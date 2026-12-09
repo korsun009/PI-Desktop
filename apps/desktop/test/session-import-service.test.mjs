@@ -128,6 +128,39 @@ test("counts an attachment store failure separately from an absent source", asyn
   }
 });
 
+test("moving an imported chat preserves attachments in the source project", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-import-destination-"));
+  try {
+    const source = join(root, "source");
+    const destination = join(root, "destination");
+    await Promise.all([mkdir(source), mkdir(destination)]);
+    const imagePath = join(source, "screenshot.png");
+    await writeFile(imagePath, png);
+    const candidate = make("move", source);
+    const service = createSessionImportService({
+      dataDir: root,
+      scan: async () => ({ sessions: [candidate], truncated: {} }),
+      convert: async ({ externalId, projectPath }) => ({
+        session: { id: externalId, projectPath },
+        messages: [{ id: "message", sourceImages: [{ path: imagePath }] }],
+      }),
+      prepareAttachments: materializeImportedImages,
+    });
+    await service.scan();
+    let saved;
+    const result = await service.run([select("move", destination)], async (session) => {
+      saved = session;
+      return true;
+    });
+    assert.equal(result.imported, 1);
+    assert.equal(saved.session.projectPath, destination);
+    assert.equal(saved.messages[0].attachments[0].name, "screenshot.png");
+    assert.equal(result.entries[0].missingAttachments, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("skips known imported chats before staging and falls back when listing fails", async () => {
   const candidates = [make("known"), make("new")];
   const prepared = [];

@@ -103,8 +103,7 @@ export function registerAppIpc({
   handle(IPC.invoke.appDismissOnboarding, async () => {
     const host = getHost();
     if (!host) throw new Error("host unavailable");
-    const settings = await host.call<any>("settings.get");
-    await host.call("settings.set", { ...settings, onboardingDismissed: true });
+    await host.call("settings.set", { onboardingDismissed: true });
     return { ok: true };
   });
 

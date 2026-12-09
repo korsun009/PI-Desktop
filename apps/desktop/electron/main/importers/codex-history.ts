@@ -29,6 +29,11 @@ const EPOCH = new Date(0).toISOString();
 type CodexWindow = { tokens: number; totalTokens: number };
 const codexWindows = new Map<string, Promise<Map<string, CodexWindow>>>();
 
+function rolloutPathKey(root: string, filePath: string): string {
+  const resolved = stripWinLongPrefix(path.resolve(root, filePath));
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 export function codexHistoryRoot(): string {
   return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 }
@@ -112,7 +117,7 @@ async function stateSummaries(root: string) {
     const externalId = string(row.id);
     if (!externalId) continue;
     const filePath = string(row.rollout_path) ?? "";
-    if (filePath) indexedFiles.add(path.resolve(root, filePath));
+    if (filePath) indexedFiles.add(rolloutPathKey(root, filePath));
     if (isCodexSubagent(row.thread_source, row.source)) {
       excludedIds.add(externalId);
       continue;
@@ -190,6 +195,8 @@ export async function scanCodexHistory(root = codexHistoryRoot()): Promise<{
   root = path.resolve(root);
   const [indexed, rollouts] = await Promise.all([stateSummaries(root), listRollouts(root)]);
   const byId = new Map(indexed.sessions.map((session) => [session.externalId, session]));
+  const archiveByPath = new Map(rollouts.files.map(({ filePath, archived }) =>
+    [rolloutPathKey(root, filePath), archived]));
   let truncated = rollouts.truncated;
 
   for (const { filePath, archived } of rollouts.files) {
@@ -198,12 +205,13 @@ export async function scanCodexHistory(root = codexHistoryRoot()): Promise<{
     const existing = fileId ? byId.get(fileId) : undefined;
     if (existing) {
       // The DB may still point to the former path after an archive move or profile copy.
-      if (!indexed.indexedFiles.has(existing.filePath) || existing.archived === archived) {
+      const currentArchive = archiveByPath.get(rolloutPathKey(root, existing.filePath));
+      if (currentArchive === undefined || (existing.archived === archived && currentArchive !== archived)) {
         existing.filePath = filePath;
       }
       continue;
     }
-    if (indexed.indexedFiles.has(filePath)) continue;
+    if (indexed.indexedFiles.has(rolloutPathKey(root, filePath))) continue;
     try {
       const session = await scanRollout(root, filePath, archived);
       if (session && !byId.has(session.externalId) && !indexed.excludedIds.has(session.externalId)) {
@@ -216,6 +224,7 @@ export async function scanCodexHistory(root = codexHistoryRoot()): Promise<{
   await applyCodexDesktopProjects(root, byId);
   const sessions = Array.from(byId.values());
   for (const session of sessions) {
+    if (archiveByPath.get(rolloutPathKey(root, session.filePath)) === true) session.archived = true;
     if (session.projectPath) session.projectPath = stripWinLongPrefix(session.projectPath);
   }
   await recoverChatTitles(root, sessions);

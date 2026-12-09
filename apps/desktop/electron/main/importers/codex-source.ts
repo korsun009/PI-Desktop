@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { StringDecoder } from "node:string_decoder";
 import { pipeline } from "node:stream/promises";
 import { createZstdDecompress } from "node:zlib";
+import { stripWinLongPrefix } from "../path-utils";
 
 export type CodexObject = Record<string, unknown>;
 
@@ -93,10 +94,11 @@ function isWithin(parent: string, child: string): boolean {
 
 export async function sourceRollout(root: string, filePath: string): Promise<string | undefined> {
   if (!filePath || !ROLLOUT_EXTENSION.test(filePath)) return undefined;
-  const resolvedPath = path.resolve(root, filePath);
-  if (!SESSION_DIRS.some((dir) => isWithin(path.join(root, dir), resolvedPath))) return undefined;
+  const sourceRoot = stripWinLongPrefix(root);
+  const resolvedPath = path.resolve(sourceRoot, stripWinLongPrefix(filePath));
+  if (!SESSION_DIRS.some((dir) => isWithin(path.join(sourceRoot, dir), resolvedPath))) return undefined;
   try {
-    const [resolvedRoot, file] = await Promise.all([realpath(root), realpath(resolvedPath)]);
+    const [resolvedRoot, file] = await Promise.all([realpath(sourceRoot), realpath(resolvedPath)]);
     if (SESSION_DIRS.some((dir) => isWithin(path.join(resolvedRoot, dir), file))) return file;
   } catch {
     // Archive moves and copies can leave a stale or missing rollout path.

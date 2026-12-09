@@ -239,11 +239,15 @@ export async function removeBackups(backups: StorageRoots[], active: StorageRoot
   const targets: Array<{ path: string; anchor: boolean }> = [];
   // Preflight the entire plan before deleting a single entry.
   for (const backup of backups) for (const path of [backup.data, backup.browser]) {
-    if (!(await optionalStat(path))) continue;
+    const info = await optionalStat(path);
+    if (!info) continue;
     const canonical = await realpath(path);
+    if (!info.isDirectory() || info.isSymbolicLink() || relative(canonical, resolve(path)) !== "") {
+      throw new Error("Backup directory changed identity.");
+    }
     if (canonicalActive.some((root) => contains(canonical, root) || contains(root, canonical))) throw new Error("Backup overlaps active storage.");
     if (canonical !== canonicalAnchor && contains(canonical, canonicalAnchor)) throw new Error("Backup overlaps installation preferences.");
-    targets.push({ path, anchor: canonical === canonicalAnchor });
+    targets.push({ path: canonical, anchor: canonical === canonicalAnchor });
   }
   for (const target of targets) {
     if (target.anchor) {

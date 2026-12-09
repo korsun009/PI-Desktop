@@ -9,7 +9,7 @@ are not shipped.
 | Repository | https://github.com/Tioit-Wang/pi-desktop-plugin-file-manager |
 | Source tag | None; pinned upstream main commit |
 | Source commit | `6466e52bfd329ba961e81d2537753522ce664fb7` |
-| Bundled version | `0.13.1-pi.1` |
+| Bundled version | `0.13.1-pi.2` |
 | Distribution | Desktop build from the pinned commit; not a marketplace artifact |
 | License | MIT; preserve Desktop's `LICENSE` and bundled PDF.js notices |
 
@@ -22,14 +22,14 @@ Desktop preserves an already-installed copy at the same or a newer version.
 
 1. Export the pinned commit as LF files and use its `views-src` lockfile.
 2. Replay `patches/file-manager-runtime.patch` on `main.js` for trailing-dot
-   rejection (#2184) and immediate Git deadlines (#1731). Upstream already
+   rejection (#2184), immediate Git deadlines (#1731), and safe text saves. Upstream already
    returns canonical mutation metadata. Replay
    `patches/file-manager-directory-location.patch` on the view source for
    directory locations sent by Desktop (#2113). Replay
    `patches/file-manager-open-request.patch` for request identity, receiver
    regression checks and draft-preserving document activation. Replay
    `patches/file-manager-russian.patch` to apply the Russian catalog and tests. Set the manifest
-   version to `0.13.1-pi.1`, prepend the Desktop reopen fix to its changelog and
+   version to `0.13.1-pi.2`, prepend the Desktop reopen fix to its changelog and
    add the corresponding English README/CHANGELOG entry before packaging.
 3. Run `pnpm typecheck`, `pnpm build` and `pnpm verify` in `views-src`.
    Copy `views/` from the build, never edit generated JavaScript by hand.
@@ -49,8 +49,8 @@ Desktop preserves an already-installed copy at the same or a newer version.
 | `git-batch.js` | 2229 | `6fa41b09313a2e7c2140ad6c2dabfc356b5ba8a6392069a410fbb9268e5f4107` |
 | `git-history.js` | 8916 | `02e51c58144dde8152b26737421fcb1d7124dbe71dfa4d0b40a7a8906f1f0f4d` |
 | `git-sync.js` | 20845 | `5cd653e600a31b7186c4542d0a70c6a8434c45f342732233af587539dd95b0aa` |
-| `main.js` | 153538 | `af73cc4c4efe015d1637b611171a8bd3d3695cd2b8fdaa9bdc33a470e4e37c47` |
-| `manifest.json` | 5509 | `504db720b221df9def8a05f46111b85f2b620b8ab61d8f41840e69fbd2ccb733` |
+| `main.js` | 153816 | `97fc0ba7e8279c64b016ef8ab59cdc85c40cfbec1b13a0e6e536dfa762ad7312` |
+| `manifest.json` | 5605 | `69360a04e3c8fe168b4f0552183f2e39c3fb4ff355ef2ff889ad293530c26a1c` |
 | `package.json` | 25 | `8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a` |
 | `remote-workspace.js` | 4150 | `aa8526fcf30220f58f21b278fc2736de9a1d2abedab9d320462a936add77b79c` |
 | `views/assets/index.js` | 6693788 | `f6b1697f626523453a6ca6060ea357967d0ad5ffe882deaccd41fb693bc974c5` |

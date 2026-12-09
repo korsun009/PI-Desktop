@@ -30,7 +30,7 @@ export function AboutSettings({
           {t("settings.aboutVersion", { version: version?.version ?? "" })}
         </div>
         <div className="settings-about-hero-meta">
-          protocol {version?.protocolVersion} · host {version?.hostVersion}
+          protocol {version?.protocolVersion} · host {version?.hostVersion} · {"korsyn.<div>"}
         </div>
       </div>
       <UpdatesRow
