@@ -157,6 +157,8 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
       "settings.enterToSendDesc",
       "settings.largePasteThreshold",
       "settings.linkOpenTarget",
+      "settings.codexChatImport.title",
+      "settings.codexChatImport.source",
     ],
   },
   {

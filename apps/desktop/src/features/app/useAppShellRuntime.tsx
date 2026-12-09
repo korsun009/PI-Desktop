@@ -827,6 +827,7 @@ export function useAppShellRuntime() {
     const offSessionsChanged = api.onSessionsChanged((event) => {
       const store = useAppStore.getState();
       const revealImportedProjects =
+        event.reason === "session.import" ||
         event.reason === "plugin.session.import" ||
         event.reason === "plugin.session.importBatch";
       void store

@@ -1059,6 +1059,7 @@ export const ptBR = {
     gotIt: "Entendi",
   },
   settings: {
+    codexChatImport: en.settings.codexChatImport,
     startupGuide: "Guia inicial",
     startupGuideDesc: "Veja de novo as dicas de configuração do modelo e do atalho do inicializador de plugins.",
     openStartupGuide: "Abrir guia",

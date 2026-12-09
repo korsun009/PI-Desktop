@@ -12,6 +12,8 @@ use crate::transcripts::{self, CompactionRecord, MessageRecord, RevisionRecord};
 
 #[cfg(test)]
 mod active_revision_tests;
+mod external_import;
+pub use external_import::import_session;
 mod fork_files;
 mod history_mutations;
 pub use history_mutations::{
@@ -227,6 +229,11 @@ pub struct MessageAttachment {
 #[serde(rename_all = "camelCase")]
 pub struct UiMessage {
     pub id: String,
+    /// External transcript identity for display. It never references a live Host turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_item_id: Option<String>,
     pub role: String,
     pub content: String,
     /// Original text for a slash template or Skill invocation.
@@ -252,6 +259,10 @@ pub struct UiMessage {
     pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_display_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     /// Additive transcript metadata; older records have no truncation marker.
@@ -445,6 +456,18 @@ fn is_default_title(title: &str) -> bool {
 /// the search index row (None for tool rows, matching the FTS triggers).
 pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String>) {
     let mut meta_obj = serde_json::Map::new();
+    if let Some(turn_id) = &message.turn_id {
+        meta_obj.insert("turnId".into(), json!(turn_id));
+    }
+    if let Some(item_id) = &message.source_item_id {
+        meta_obj.insert("sourceItemId".into(), json!(item_id));
+    }
+    if message.thinking_display_only == Some(true) {
+        meta_obj.insert("thinkingDisplayOnly".into(), json!(true));
+    }
+    if let Some(effort) = &message.reasoning_effort {
+        meta_obj.insert("reasoningEffort".into(), json!(effort));
+    }
     if let Some(system) = &message.model_system {
         meta_obj.insert("modelSystem".into(), system.clone());
     }
@@ -570,36 +593,37 @@ pub(crate) fn ui_to_record(message: &UiMessage) -> (MessageRecord, Option<String
         None
     } else {
         blocks.push(json!({ "type": "text", "text": message.content }));
-        if let Some(attachments) = &message.attachments {
-            for attachment in attachments {
-                let mut block = serde_json::Map::new();
-                block.insert("type".into(), json!("attachment"));
-                block.insert("kind".into(), json!(attachment.kind));
-                block.insert("name".into(), json!(attachment.name));
-                block.insert("ref".into(), json!(attachment.reference));
-                if let Some(mime_type) = &attachment.mime_type {
-                    block.insert("mimeType".into(), json!(mime_type));
-                }
-                if let Some(size) = attachment.size {
-                    block.insert("size".into(), json!(size));
-                }
-                if let Some(reference) = &attachment.local_reference {
-                    block.insert("localReference".into(), json!(reference));
-                }
-                if let Some(text) = &attachment.text {
-                    block.insert("text".into(), json!(text));
-                }
-                if let Some(inline_path) = &attachment.inline_path {
-                    block.insert("inlinePath".into(), json!(inline_path));
-                }
-                if let Some(range) = &attachment.line_range {
-                    block.insert("lineRange".into(), json!(range));
-                }
-                blocks.push(Value::Object(block));
-            }
-        }
         Some(message.content.clone())
     };
+
+    if let Some(attachments) = &message.attachments {
+        for attachment in attachments {
+            let mut block = serde_json::Map::new();
+            block.insert("type".into(), json!("attachment"));
+            block.insert("kind".into(), json!(attachment.kind));
+            block.insert("name".into(), json!(attachment.name));
+            block.insert("ref".into(), json!(attachment.reference));
+            if let Some(mime_type) = &attachment.mime_type {
+                block.insert("mimeType".into(), json!(mime_type));
+            }
+            if let Some(size) = attachment.size {
+                block.insert("size".into(), json!(size));
+            }
+            if let Some(reference) = &attachment.local_reference {
+                block.insert("localReference".into(), json!(reference));
+            }
+            if let Some(text) = &attachment.text {
+                block.insert("text".into(), json!(text));
+            }
+            if let Some(inline_path) = &attachment.inline_path {
+                block.insert("inlinePath".into(), json!(inline_path));
+            }
+            if let Some(range) = &attachment.line_range {
+                block.insert("lineRange".into(), json!(range));
+            }
+            blocks.push(Value::Object(block));
+        }
+    }
 
     (
         MessageRecord {
@@ -621,6 +645,10 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
         _ => Vec::new(),
     };
     let meta = record.meta.unwrap_or(Value::Null);
+    let turn_id = meta.get("turnId").and_then(Value::as_str).map(str::to_string);
+    let source_item_id = meta.get("sourceItemId").and_then(Value::as_str).map(str::to_string);
+    let thinking_display_only = meta.get("thinkingDisplayOnly").and_then(Value::as_bool);
+    let reasoning_effort = meta.get("reasoningEffort").and_then(Value::as_str).map(str::to_string);
     let model_system = meta.get("modelSystem").cloned();
     let provider_replay = meta.get("providerReplay").cloned();
     let command = meta
@@ -774,6 +802,8 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             .unwrap_or_default();
         UiMessage {
             id: record.id,
+            turn_id,
+            source_item_id,
             role: record.role,
             content: text,
             command: command.clone(),
@@ -781,11 +811,13 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             agent_mentions: agent_mentions.clone(),
             session_message,
             voice_origin: voice_origin.clone(),
-            attachments: None,
+            attachments,
             output_truncated,
             steering,
             created_at: record.created_at,
             thinking,
+            thinking_display_only,
+            reasoning_effort,
             status,
             model_id,
             provider_id,
@@ -832,6 +864,8 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             .join("");
         UiMessage {
             id: record.id,
+            turn_id,
+            source_item_id,
             role: record.role,
             content,
             command,
@@ -844,6 +878,8 @@ pub(crate) fn record_to_ui(record: MessageRecord) -> UiMessage {
             steering,
             created_at: record.created_at,
             thinking,
+            thinking_display_only,
+            reasoning_effort,
             status,
             model_id,
             provider_id,
@@ -4055,98 +4091,6 @@ fn activate_message_revision_with_prefix(
     Ok(combined)
 }
 
-/// Insert a session with caller-provided timestamps and messages in one
-/// transaction. Idempotent: if a session with the same id already exists the
-/// call is a no-op and returns false.
-pub fn import_session(
-    db: &Database,
-    summary: &SessionSummary,
-    messages: &[UiMessage],
-) -> Result<bool> {
-    validate_thinking_level(&summary.thinking_level)?;
-    let mode = normalize_mode(Some(&summary.mode));
-    let conn = db.conn();
-    let exists: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sessions WHERE id = ?1",
-        params![summary.id],
-        |row| row.get(0),
-    )?;
-    if exists > 0 {
-        return Ok(false);
-    }
-    // An import brings no regenerate history, so a pager stamp it carries would
-    // name revisions that do not exist. Forks drop the stamp the same way.
-    let messages: Vec<UiMessage> = messages
-        .iter()
-        .cloned()
-        .map(|mut message| {
-            message.revision_root_id = None;
-            message.revision_count = None;
-            message.active_revision = None;
-            message
-        })
-        .collect();
-    let (records, texts) = records_and_texts(&messages);
-    transcripts::write_transcript(db.data_dir(), &summary.id, &summary.created_at, &records)?;
-    let indexed = (|| -> Result<()> {
-        let tx = conn.unchecked_transaction()?;
-        let project_id = match summary
-            .project_path
-            .as_deref()
-            .filter(|path| !path.trim().is_empty())
-        {
-            Some(path) => Some(db.ensure_project(path, false)?),
-            None => None,
-        };
-        let source = summary.id.strip_prefix("import-").map(|rest| {
-            for known in ["claude-code", "opencode", "codex", "pi"] {
-                if rest.starts_with(&format!("{known}-")) {
-                    return known.to_string();
-                }
-            }
-            "external".to_string()
-        });
-        tx.prepare_cached(
-            "INSERT INTO sessions (
-                id, title, project_id, provider_id, model_id, mode, thinking_level, source,
-                last_seq, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        )?
-        .execute(params![
-            summary.id,
-            summary.title,
-            project_id,
-            summary.provider_id,
-            summary.model_id,
-            mode,
-            summary.thinking_level,
-            source,
-            records.len() as i64,
-            ts_to_ms(&summary.created_at),
-            ts_to_ms(&summary.updated_at),
-        ])?;
-        for (seq, record) in records.iter().enumerate() {
-            insert_index_row(
-                &tx,
-                &summary.id,
-                seq as i64,
-                None,
-                record,
-                texts[seq].as_deref(),
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    })();
-    if let Err(e) = indexed {
-        // Don't leave transcript files behind for a session row that never
-        // materialized.
-        transcripts::remove_session_files(db.data_dir(), &summary.id);
-        return Err(e);
-    }
-    Ok(true)
-}
-
 pub fn session_count(db: &Database) -> Result<i64> {
     Ok(db
         .conn()
@@ -4729,6 +4673,10 @@ mod tests {
         UiMessage {
             output_truncated: None,
             id: id.into(),
+            turn_id: None,
+            source_item_id: None,
+            thinking_display_only: None,
+            reasoning_effort: None,
             role: "user".into(),
             content: content.into(),
             command: None,
@@ -5621,6 +5569,39 @@ mod tests {
     }
 
     #[test]
+    fn codex_import_preserves_display_metadata_and_scopes_message_ids() {
+        let db = test_db();
+        let row: UiMessage = serde_json::from_value(json!({
+            "id": "same-item",
+            "sourceItemId": "same-item",
+            "turnId": "original-turn",
+            "role": "assistant",
+            "content": "Answer",
+            "thinking": "Visible reasoning",
+            "thinkingDisplayOnly": true,
+            "reasoningEffort": "xhigh",
+            "createdAt": "2025-01-01T00:00:01Z",
+        }))
+        .unwrap();
+        for id in ["import-codex-one", "import-codex-two"] {
+            let summary: SessionSummary = serde_json::from_value(json!({
+                "id": id, "title": "Codex", "mode": "agent",
+                "createdAt": "2025-01-01T00:00:00Z", "updatedAt": "2025-01-01T00:00:02Z",
+            }))
+            .unwrap();
+            assert!(import_session(&db, &summary, std::slice::from_ref(&row)).unwrap());
+            let detail = get_session(&db, id).unwrap().unwrap();
+            let message = serde_json::to_value(&detail.messages[0]).unwrap();
+            assert_eq!(message["id"], format!("{id}/same-item"));
+            assert_eq!(message["sourceItemId"], "same-item");
+            assert_eq!(message["turnId"], "original-turn");
+            assert_eq!(message["thinking"], "Visible reasoning");
+            assert_eq!(message["thinkingDisplayOnly"], true);
+            assert_eq!(message["reasoningEffort"], "xhigh");
+        }
+    }
+
+    #[test]
     fn import_materializes_unique_projects_but_keeps_pathless_sessions_temporary() {
         let db = test_db();
         let base = SessionSummary {
@@ -5716,6 +5697,10 @@ mod tests {
         .unwrap();
         let tool = UiMessage {
             output_truncated: None,
+            turn_id: None,
+            source_item_id: None,
+            thinking_display_only: None,
+            reasoning_effort: None,
             id: "m2".into(),
             role: "tool".into(),
             content: "ok".into(),
@@ -6594,6 +6579,10 @@ mod tests {
         let assistant = UiMessage {
             output_truncated: None,
             id: "assistant-1".into(),
+            turn_id: None,
+            source_item_id: None,
+            thinking_display_only: None,
+            reasoning_effort: None,
             role: "assistant".into(),
             content: "final answer".into(),
             command: None,
@@ -6749,6 +6738,10 @@ mod tests {
         let assistant = UiMessage {
             output_truncated: None,
             id: "assistant-search-1".into(),
+            turn_id: None,
+            source_item_id: None,
+            thinking_display_only: None,
+            reasoning_effort: None,
             role: "assistant".into(),
             content: "answer with sources".into(),
             command: None,

@@ -19,9 +19,11 @@ import {
   convertSession,
   scanAllSources,
   scanModelConfigs,
-  type ExternalSessionSummary,
-  type ExternalSource,
 } from "../importers";
+import { createSessionImportService } from "../importers/session-import-service";
+import { getLanOrganization } from "../lan-webui/organization";
+import { readSidebarBackup, writeSidebarBackup } from "../sidebar-preferences";
+import { materializeImportedImages } from "../importers/imported-images";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
@@ -47,30 +49,7 @@ function nativeTurnRunning(session: RuntimeSession): boolean {
     (capabilities as { canStop?: unknown }).canStop === true;
 }
 
-let scannedImportSessions = new Map<string, ExternalSessionSummary>();
 let scannedModelConfigs = new Map<string, ModelConfigImportDraft>();
-
-const IMPORT_SOURCES = new Set<ExternalSource>([
-  "claude-code",
-  "opencode",
-  "codex",
-  "pi",
-]);
-
-function importSelectionKey(value: unknown): string | null {
-  if (!value || typeof value !== "object") return null;
-  const source = Reflect.get(value, "source");
-  const externalId = Reflect.get(value, "externalId");
-  if (
-    typeof source !== "string" ||
-    !IMPORT_SOURCES.has(source as ExternalSource) ||
-    typeof externalId !== "string" ||
-    !externalId
-  ) {
-    return null;
-  }
-  return `${source}:${externalId}`;
-}
 
 function rejectNativeMutation(sessionId: unknown, action: string): void {
   if (typeof sessionId === "string" && sessionId.startsWith("native-pi:")) {
@@ -754,56 +733,32 @@ export function registerSessionIpc({
     },
   );
 
-  handle(IPC.invoke.sessionImportScan, async () => {
-    const { sessions, truncated } = await scanAllSources();
-    scannedImportSessions = new Map(
-      sessions.map((session) => [`${session.source}:${session.externalId}`, session]),
-    );
-    return {
-      sessions: sessions.map(({ filePath: _filePath, ...candidate }) => candidate),
-      ...(Object.keys(truncated).length > 0 ? { truncated } : {}),
-    };
+  const sessionImports = createSessionImportService({
+    dataDir,
+    scan: scanAllSources,
+    convert: convertSession,
+    prepareAttachments: materializeImportedImages,
+    archiveImported(sessionId) {
+      if (readSidebarBackup(dataDir) === null) {
+        writeSidebarBackup(dataDir, { openProjectPaths: [], sessionMeta: {}, projectMeta: {}, sessionView: {} });
+      }
+      getLanOrganization(dataDir).patch({ kind: "session", key: sessionId, patch: { archived: true } });
+    },
   });
 
-  handle(
-    IPC.invoke.sessionImportRun,
-    async (selections: unknown) => {
-      if (!host) throw new Error("host unavailable");
-      let imported = 0;
-      let skipped = 0;
-      let failed = 0;
-      const items = Array.isArray(selections) ? selections : [];
-      for (const selection of items) {
-        const key = importSelectionKey(selection);
-        const item = key ? scannedImportSessions.get(key) : undefined;
-        if (!item) {
-          failed += 1;
-          logger.app("session", "warn", "session import selection rejected", {
-            data: { reason: "candidate was not returned by the latest scan" },
-          });
-          continue;
-        }
-        try {
-          const converted = await convertSession(item);
-          const res = await host.call<{ imported?: boolean }>("session.import", {
-            session: converted.session,
-            messages: converted.messages,
-          });
-          if (res.imported) imported += 1;
-          else skipped += 1;
-        } catch (e) {
-          failed += 1;
-          logger.app("session", "warn", "session import failed", {
-            data: { source: item?.source, externalId: item?.externalId, error: String(e) },
-          });
-        }
-      }
-      logger.app("session", "info", "session import finished", {
-        data: { imported, skipped, failed },
-      });
-      return { imported, skipped, failed };
-    },
-  );
+  handle(IPC.invoke.sessionImportScan, () => sessionImports.scan());
+  handle(IPC.invoke.sessionImportRun, async (selections: unknown) => {
+    const importHost = getHost();
+    if (!importHost) throw new Error("host unavailable");
+    const result = await sessionImports.run(selections, async ({ session, messages }) => {
+      const response = await importHost.call<{ imported: boolean }>("session.import", { session, messages });
+      return response.imported === true;
+    });
+    logger.app("session", "info", "session import finished", {
+      data: { imported: result.imported, skipped: result.skipped, failed: result.failed },
+    });
+    return result;
+  });
 
   handle(IPC.invoke.modelConfigImportScan, async () => {
     const drafts = await scanModelConfigs();

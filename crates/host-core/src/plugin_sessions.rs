@@ -278,6 +278,10 @@ fn parse_message(
     Ok(UiMessage {
         output_truncated: None,
         id: Uuid::new_v4().to_string(),
+        turn_id: None,
+        source_item_id: None,
+        thinking_display_only: None,
+        reasoning_effort: None,
         role: role.to_string(),
         content: input.content.clone(),
         command: None,

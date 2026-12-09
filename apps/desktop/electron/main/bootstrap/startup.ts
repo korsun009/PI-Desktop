@@ -1,4 +1,5 @@
 import { app, BrowserWindow, crashReporter, Menu, safeStorage } from "electron";
+import { startCodexImportCommands } from "./codex-import-launch";
 import { createScheduledRunner } from "../runtime/scheduled-runner";
 import { onConfirmedQuit } from "./confirmed-quit";
 import {
@@ -319,6 +320,9 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         data: String(error),
       });
     }
+    startCodexImportCommands(app.getPath("temp"), invokeIpc, () => {
+      sendToRenderer(IPC.event.sessionsChanged, { reason: "session.import" });
+    });
     if (!bootError) planUiProbe.install();
     const scheduledRunner = createScheduledRunner({
       getHost,

@@ -210,12 +210,28 @@ export interface ImportCandidate {
   updatedAt: string;
   /** null when the source file was too large to scan without sampling. */
   messageCount: number | null;
+  archived?: boolean;
+  projectLabel?: string | null;
+}
+
+export interface ImportSelection {
+  source: ImportSource;
+  externalId: string;
+  targetProjectPath?: string | null;
+}
+
+export interface ImportResultEntry {
+  source: ImportSource;
+  externalId: string;
+  status: "imported" | "skipped" | "failed";
+  code?: string;
 }
 
 export interface ImportRunResult {
   imported: number;
   skipped: number;
   failed: number;
+  entries?: ImportResultEntry[];
 }
 
 // --- External skill / MCP scan-and-import ---------------------------------
@@ -913,7 +929,7 @@ export const api = {
       truncated?: Partial<Record<ImportSource, number>>;
     }>(IPC.invoke.sessionImportScan),
 
-  runImportSessions: (items: ImportCandidate[]) =>
+  runImportSessions: (items: ImportSelection[]) =>
     invoke<ImportRunResult>(IPC.invoke.sessionImportRun, items),
   scanImportModelConfigs: () =>
     invoke<{ providers: ModelConfigImportCandidate[] }>(

@@ -1061,6 +1061,7 @@ export const fr = {
     "gotIt": "Compris",
   },
   "settings": {
+    codexChatImport: en.settings.codexChatImport,
     "startupGuide": "Guide de démarrage",
     "startupGuideDesc": "Revoir les conseils de configuration du modèle et du raccourci du lanceur de plugins.",
     "openStartupGuide": "Ouvrir le guide",

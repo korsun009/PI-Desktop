@@ -114,6 +114,8 @@ export type UiMessage = {
   id: string;
   /** Durable root conversation identity for display grouping, never authorization. */
   turnId?: string;
+  /** Original item identifier from an imported transcript. */
+  sourceItemId?: string;
   role: UiMessageRole;
   content: string;
   /** Internal model instructions/tool declarations; never a visible chat row. */
@@ -135,6 +137,10 @@ export type UiMessage = {
   steering?: boolean;
   /** Model reasoning kept separate from the answer text. */
   thinking?: string;
+  /** Imported reasoning is visible in the transcript and excluded from Pi's prompt history. */
+  thinkingDisplayOnly?: boolean;
+  /** Reasoning effort reported by an external source for this message's original turn. */
+  reasoningEffort?: string;
   createdAt: string;
   status?: "streaming" | "complete" | "error" | "aborted";
   /** The provider cut off this text response at its output-token limit. */

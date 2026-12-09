@@ -1062,6 +1062,7 @@ deleteRunningSessionBlocked: "請先停止執行中的會話，再刪除它。",
     gotIt: "知道了",
   },
   settings: {
+    codexChatImport: en.settings.codexChatImport,
     startupGuide: "啟動導覽",
     startupGuideDesc: "重新查看模型設定與外掛面板快捷鍵導覽。",
     openStartupGuide: "開啟導覽",

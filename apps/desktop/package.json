@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/desktop",
-  "version": "0.25.0-beta.2",
+  "version": "0.25.0-beta.2.1",
   "desktopName": "pi-desktop.desktop",
   "private": true,
   "description": "PI-Desktop Electron application",
@@ -243,6 +243,10 @@
         {
           "from": "../../target/release/pi-desktop-host-core.exe",
           "to": "bin/pi-desktop-host-core.exe"
+        },
+        {
+          "from": "resources/Import-CodexChats.ps1",
+          "to": "Import-CodexChats.ps1"
         },
         {
           "from": "build/icon.ico",

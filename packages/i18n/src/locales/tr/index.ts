@@ -1068,6 +1068,7 @@ export const tr = {
     gotIt: "Anladım",
   },
   settings: {
+    codexChatImport: en.settings.codexChatImport,
     startupGuide: "Başlangıç rehberi",
     startupGuideDesc: "Model kurulumu ve eklenti başlatıcı kısayolu ipuçlarını yeniden gör.",
     openStartupGuide: "Rehberi aç",
