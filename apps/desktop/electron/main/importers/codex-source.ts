@@ -3,6 +3,7 @@ import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { StringDecoder } from "node:string_decoder";
+import { pipeline } from "node:stream/promises";
 import { createZstdDecompress } from "node:zlib";
 
 export type CodexObject = Record<string, unknown>;
@@ -28,6 +29,17 @@ export function jsonObject(text: unknown): CodexObject | undefined {
   } catch {
     return undefined;
   }
+}
+
+export function isCodexSubagent(threadSource: unknown, source: unknown): boolean {
+  if (threadSource === "subagent" || source === "subagent") return true;
+  const origin = object(source) ?? jsonObject(source);
+  return origin !== undefined && Object.hasOwn(origin, "subagent");
+}
+
+export function codexTitle(value: unknown, id: string): string | undefined {
+  const title = string(value)?.trim();
+  return title && title.toLowerCase() !== id.toLowerCase() ? title : undefined;
 }
 
 export function iso(value: unknown, fallback?: string): string | undefined {
@@ -98,14 +110,16 @@ export async function* rolloutRecords(
   accept?: (line: string, ordinal: number) => boolean,
 ): AsyncGenerator<{ row: CodexObject; ordinal: number }> {
   const input = createReadStream(filePath);
-  const stream = filePath.toLowerCase().endsWith(".zst")
-    ? input.compose(createZstdDecompress())
-    : input;
+  const decompressor = filePath.toLowerCase().endsWith(".zst") ? createZstdDecompress() : undefined;
+  const stream = decompressor ?? input;
+  // The iterator reports read failures. Also observe the pipeline rejection
+  // when a header-only scan intentionally closes the decompressor early.
+  const completed = decompressor && pipeline(input, decompressor).catch(() => undefined);
   const decoder = new StringDecoder("utf8");
   const pending: string[] = [];
   let ordinal = 0;
   try {
-    for await (const chunk of stream) {
+    for await (const chunk of stream.iterator({ destroyOnReturn: false })) {
       const current = decoder.write(chunk);
       let start = 0;
       for (let end = current.indexOf("\n"); end !== -1; end = current.indexOf("\n", start)) {
@@ -124,7 +138,7 @@ export async function* rolloutRecords(
     if (row) yield { row, ordinal };
   } finally {
     stream.destroy();
-    input.destroy();
+    await completed;
   }
 }
 

@@ -4,6 +4,7 @@ Open Settings → Chat → Import chats and choose Codex chats. Search for a cha
 project, select individual chats or entire groups, and enable the archive only
 when you want to include archived chats. Imported archived chats retain their
 archive status. An existing project folder can be selected as the destination.
+The list shows user chats and omits internal Codex subagent runs.
 
 ## PowerShell
 

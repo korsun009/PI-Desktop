@@ -11,7 +11,7 @@ import {
   toolMessage,
   userText,
 } from "./codex-items";
-import { archiveFileId, type CodexObject, iso, object, rolloutRecords, string } from "./codex-source";
+import { archiveFileId, type CodexObject, isCodexSubagent, iso, object, rolloutRecords, string } from "./codex-source";
 import type { ExternalSessionSummary, ImportedUiMessage } from "./types";
 import { truncateTitle } from "./types";
 
@@ -25,6 +25,7 @@ export async function scanRollout(
   root: string,
   filePath: string,
   archived: boolean,
+  titleOnly = false,
 ): Promise<ExternalSessionSummary | undefined> {
   let title: string | undefined;
   let externalId: string | undefined;
@@ -43,6 +44,7 @@ export async function scanRollout(
     updatedAt = iso(row.timestamp, updatedAt);
     const meta = row.type === "session_meta" ? payload : !row.type && row.id ? row : undefined;
     if (meta) {
+      if (isCodexSubagent(meta.thread_source, meta.source)) return undefined;
       externalId ??= string(meta.id ?? meta.session_id);
       projectPath ??= string(meta.cwd);
       providerId ??= string(meta.model_provider);
@@ -59,7 +61,7 @@ export async function scanRollout(
     count++;
     const text = userText(item);
     if (text && !legacySyntheticText(text)) title ??= truncateTitle(text);
-    if (stats.size > FULL_SCAN_BYTES && title && externalId) {
+    if ((titleOnly || stats.size > FULL_SCAN_BYTES) && title && externalId) {
       sampled = true;
       break;
     }
@@ -69,7 +71,7 @@ export async function scanRollout(
   return {
     source: "codex",
     externalId,
-    title: title || externalId,
+    title: title ?? "",
     projectPath: projectPath ?? null,
     model: context.modelId ?? null,
     createdAt: createdAt ?? fileTime,

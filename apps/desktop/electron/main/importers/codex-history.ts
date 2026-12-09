@@ -1,22 +1,26 @@
 import os from "node:os";
 import path from "node:path";
-import { convertCodexItem, enrichCodexMessages, itemTime } from "./codex-items";
+import { stripWinLongPrefix } from "../path-utils";
+import { convertCodexItem, enrichCodexMessages, itemTime, legacySyntheticText, userText } from "./codex-items";
 import { readRollout, scanRollout } from "./codex-rollout";
 import { applyCodexDesktopProjects } from "./codex-desktop-projects";
 import {
   archiveFileId,
+  codexTitle,
   columns,
+  isCodexSubagent,
   iso,
   jsonObject,
   listRollouts,
   number,
   readCodexDatabase,
+  rolloutRecords,
   sourceRollout,
   string,
   toMillis,
 } from "./codex-source";
 import type { ExternalSessionSummary, ImportedSession, ImportedUiMessage } from "./types";
-import { importedSessionId } from "./types";
+import { importedSessionId, truncateTitle } from "./types";
 
 const STATE_DB = "state_5.sqlite";
 const HISTORY_DB = "thread_history_1.sqlite";
@@ -26,7 +30,7 @@ export function codexHistoryRoot(): string {
   return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 }
 
-async function stateSummaries(root: string): Promise<ExternalSessionSummary[]> {
+async function stateSummaries(root: string) {
   const rows = await readCodexDatabase(path.join(root, STATE_DB), (db) => {
     const thread = columns(db, "threads");
     const project = columns(db, "projects");
@@ -34,7 +38,7 @@ async function stateSummaries(root: string): Promise<ExternalSessionSummary[]> {
     const fields = [
       "rollout_path", "cwd", "title", "name", "preview", "first_user_message",
       "model", "model_provider", "reasoning_effort", "archived",
-      "created_at_ms", "updated_at_ms", "created_at", "updated_at",
+      "created_at_ms", "updated_at_ms", "created_at", "updated_at", "thread_source", "source",
     ];
     const selects = fields.map((name) => thread.has(name) ? `t.${name}` : `NULL AS ${name}`);
     const projects = thread.has("project_id") && project.has("id") && project.has("name");
@@ -51,30 +55,82 @@ async function stateSummaries(root: string): Promise<ExternalSessionSummary[]> {
       ${projects ? "LEFT JOIN projects p ON t.project_id = p.id" : ""}
     `).all();
   });
-  return (rows ?? []).flatMap((row) => {
+  const excludedIds = new Set<string>();
+  const indexedFiles = new Set<string>();
+  const sessions: ExternalSessionSummary[] = [];
+  for (const row of rows ?? []) {
     const externalId = string(row.id);
-    if (!externalId) return [];
+    if (!externalId) continue;
+    const filePath = string(row.rollout_path) ?? "";
+    if (filePath) indexedFiles.add(path.resolve(root, filePath));
+    if (isCodexSubagent(row.thread_source, row.source)) {
+      excludedIds.add(externalId);
+      continue;
+    }
     const createdAt = iso(row.created_at_ms) ?? iso(toMillis(row.created_at)) ?? EPOCH;
-    return [{
+    sessions.push({
       source: "codex",
       externalId,
-      title: string(row.name) ?? string(row.title) ?? string(row.preview) ??
-        string(row.first_user_message) ?? externalId,
+      title: [row.name, row.title, row.preview, row.first_user_message]
+        .map((value) => codexTitle(value, externalId)).find(Boolean) ?? "",
       projectPath: string(row.project_root) ?? string(row.cwd) ?? null,
       projectLabel: string(row.project_label),
       model: string(row.model) ?? null,
       createdAt,
       updatedAt: iso(row.updated_at_ms) ?? iso(toMillis(row.updated_at)) ?? createdAt,
       messageCount: null,
-      filePath: string(row.rollout_path) ?? "",
+      filePath,
       archived: row.archived === 1,
       codexSource: {
         root,
         providerId: string(row.model_provider),
         reasoningEffort: string(row.reasoning_effort),
       },
-    }];
+    });
+  }
+  return { sessions, indexedFiles, excludedIds };
+}
+
+async function recoverChatTitles(root: string, sessions: ExternalSessionSummary[]) {
+  const missing = new Map(sessions.filter(({ title }) => !title).map((session) => [session.externalId, session]));
+  if (!missing.size) return;
+  try {
+    for await (const { row } of rolloutRecords(path.join(root, "session_index.jsonl"))) {
+      const session = typeof row.id === "string" ? missing.get(row.id) : undefined;
+      const title = session && codexTitle(row.thread_name, session.externalId);
+      if (session && title) session.title = title;
+    }
+  } catch {
+    // Older profiles may not have a name index.
+  }
+  await readCodexDatabase(path.join(root, HISTORY_DB), (db) => {
+    const read = db.prepare(`
+      SELECT item_json FROM thread_items
+      WHERE thread_id = ? AND item_type IN ('userMessage', 'user_message', 'message')
+      ORDER BY rollout_ordinal LIMIT 24
+    `);
+    for (const session of missing.values()) {
+      if (session.title) continue;
+      for (const { item_json } of read.iterate(session.externalId)) {
+        const item = jsonObject(item_json);
+        const prompt = item && userText(item);
+        if (prompt && !legacySyntheticText(prompt)) {
+          session.title = truncateTitle(prompt);
+          break;
+        }
+      }
+    }
   });
+  for (const session of missing.values()) {
+    if (!session.title) {
+      const file = await sourceRollout(root, session.filePath);
+      if (file) {
+        const fallback = await scanRollout(root, file, Boolean(session.archived), true).catch(() => undefined);
+        session.title = codexTitle(fallback?.title, session.externalId) ?? "";
+      }
+    }
+    session.title ||= "Untitled Codex chat";
+  }
 }
 
 export async function scanCodexHistory(root = codexHistoryRoot()): Promise<{
@@ -83,31 +139,38 @@ export async function scanCodexHistory(root = codexHistoryRoot()): Promise<{
 }> {
   root = path.resolve(root);
   const [indexed, rollouts] = await Promise.all([stateSummaries(root), listRollouts(root)]);
-  const byId = new Map(indexed.map((session) => [session.externalId, session]));
-  const indexedFiles = new Set(indexed.filter((s) => s.filePath).map((s) => path.resolve(s.filePath)));
+  const byId = new Map(indexed.sessions.map((session) => [session.externalId, session]));
   let truncated = rollouts.truncated;
 
   for (const { filePath, archived } of rollouts.files) {
     const fileId = archiveFileId(filePath);
+    if (fileId && indexed.excludedIds.has(fileId)) continue;
     const existing = fileId ? byId.get(fileId) : undefined;
     if (existing) {
       // The DB may still point to the former path after an archive move or profile copy.
-      if (!indexedFiles.has(existing.filePath) || existing.archived === archived) {
+      if (!indexed.indexedFiles.has(existing.filePath) || existing.archived === archived) {
         existing.filePath = filePath;
       }
       continue;
     }
-    if (indexedFiles.has(filePath)) continue;
+    if (indexed.indexedFiles.has(filePath)) continue;
     try {
       const session = await scanRollout(root, filePath, archived);
-      if (session && !byId.has(session.externalId)) byId.set(session.externalId, session);
+      if (session && !byId.has(session.externalId) && !indexed.excludedIds.has(session.externalId)) {
+        byId.set(session.externalId, session);
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") truncated = true;
     }
   }
   await applyCodexDesktopProjects(root, byId);
+  const sessions = Array.from(byId.values());
+  for (const session of sessions) {
+    if (session.projectPath) session.projectPath = stripWinLongPrefix(session.projectPath);
+  }
+  await recoverChatTitles(root, sessions);
   return {
-    sessions: Array.from(byId.values()).sort((a, b) =>
+    sessions: sessions.sort((a, b) =>
       b.updatedAt.localeCompare(a.updatedAt) || a.externalId.localeCompare(b.externalId)),
     truncated,
   };

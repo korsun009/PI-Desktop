@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
@@ -89,6 +90,85 @@ test("lists the indexed chats and unindexed archive without a 250-file cap", asy
     assert.equal(archived.archived, true);
     assert.equal(archived.model, "legacy-model");
     assert.equal(archived.title, "Archived without an index");
+  });
+});
+
+test("lists user chats only and recovers missing titles from the index or rollout", async () => {
+  const { scanCodexHistory } = await import("../electron/main/importers/codex-history.ts");
+  await fixture(async (root) => {
+    const workerId = "0195729e-1234-7000-8000-012345678903";
+    const legacyWorkerId = "0195729e-1234-7000-8000-012345678904";
+    const rawWorkerId = "0195729e-1234-7000-8000-012345678905";
+    const untitledId = "0195729e-1234-7000-8000-012345678906";
+    const file = (id, archived = false) => join(root, archived ? "archived_sessions" : "sessions", `rollout-${id}.jsonl.zst`);
+    const projectPath = process.platform === "win32" ? String.raw`X:\Projects\Example` : "/repo";
+    const sourcePath = process.platform === "win32" ? String.raw`\\?\X:\Projects\Example` : projectPath;
+    stateDb(root, [
+      [rootId, file(rootId), 0],
+      [archiveId, file(archiveId, true), 1],
+      [workerId, file(workerId), 0],
+      [legacyWorkerId, file(legacyWorkerId, true), 1],
+      [untitledId, file(untitledId, true), 1],
+    ]);
+    const db = new DatabaseSync(join(root, "state_5.sqlite"));
+    db.exec("ALTER TABLE threads ADD COLUMN thread_source TEXT; ALTER TABLE threads ADD COLUMN source TEXT");
+    db.prepare("UPDATE threads SET title=id, preview=NULL, cwd=?").run(sourcePath);
+    db.prepare("UPDATE threads SET thread_source='subagent' WHERE id=?").run(workerId);
+    db.prepare("UPDATE threads SET source=? WHERE id=?")
+      .run(JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: rootId } } }), legacyWorkerId);
+    db.close();
+    await writeFile(join(root, "session_index.jsonl"), JSON.stringify({ id: rootId, thread_name: "Saved title" }));
+    await writeRollout(file(archiveId, true), [
+      record("session_meta", { id: archiveId, cwd: sourcePath }),
+      record("response_item", userItem("Recover this title from the first user message")),
+    ]);
+    for (const id of [workerId, legacyWorkerId]) {
+      await writeRollout(file(id, id === legacyWorkerId), [
+        record("session_meta", { id, cwd: sourcePath }),
+        record("response_item", userItem("Internal task")),
+      ]);
+    }
+    await writeRollout(file(rawWorkerId), [
+      record("session_meta", { id: rawWorkerId, source: { subagent: "review" } }),
+      record("response_item", userItem("Another internal task")),
+    ]);
+    const { sessions } = await scanCodexHistory(root);
+    const chats = new Map(sessions.map((row) => [row.externalId, row]));
+    assert.deepEqual(new Set(chats.keys()), new Set([rootId, archiveId, untitledId]));
+    assert.equal(chats.get(rootId).title, "Saved title");
+    assert.equal(chats.get(rootId).projectPath, projectPath);
+    assert.equal(chats.get(archiveId).title, "Recover this title from the first user message");
+    assert.ok(chats.get(archiveId).archived);
+    assert.notEqual(chats.get(untitledId).title, untitledId);
+  });
+});
+
+test("can stop early while reading a compressed rollout title", async () => {
+  const { scanRollout } = await import("../electron/main/importers/codex-rollout.ts");
+  await fixture(async (root) => {
+    const file = join(root, "sessions", `rollout-${rootId}.jsonl.zst`);
+    await writeRollout(file, [
+      record("session_meta", { id: rootId }),
+      record("response_item", userItem("Find the title")),
+      ...Array.from({ length: 256 }, () => record("response_item", userItem(randomBytes(1024).toString("base64")))),
+    ]);
+    assert.equal((await scanRollout(root, file, false, true)).title, "Find the title");
+  });
+});
+
+test("keeps other chats visible when a compressed rollout is damaged", async () => {
+  const { scanCodexHistory } = await import("../electron/main/importers/codex-history.ts");
+  await fixture(async (root) => {
+    const healthy = join(root, "sessions", `rollout-${rootId}.jsonl.zst`);
+    const damaged = join(root, "sessions", `rollout-${archiveId}.jsonl.zst`);
+    await writeRollout(healthy, [
+      record("session_meta", { id: rootId }),
+      record("response_item", userItem("A readable chat")),
+    ]);
+    await writeFile(damaged, "Incomplete compressed rollout");
+    const result = await scanCodexHistory(root);
+    assert.equal(result.truncated, true);
+    assert.deepEqual(result.sessions.map((session) => session.title), ["A readable chat"]);
   });
 });
 
