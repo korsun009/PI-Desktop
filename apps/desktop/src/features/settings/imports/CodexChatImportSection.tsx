@@ -93,6 +93,8 @@ function CodexChatImportDialog({
     () => new Map(groups.flatMap((group) => group.items.map((row) => [row.externalId, row] as const))),
     [groups],
   );
+  const missingAttachments = (result?.entries ?? []).reduce((total, entry) =>
+    total + (entry.status === "imported" ? entry.missingAttachments ?? 0 : 0), 0);
 
   const setRowsSelected = (rows: ImportCandidate[], checked: boolean) => {
     setSelected((previous) => {
@@ -113,8 +115,11 @@ function CodexChatImportDialog({
     try {
       const response = await api.runImportSessions(selectedCodexChatRequests(groups, selected, destinations));
       setResult(response);
-      if (response.imported > 0) {
-        await useAppStore.getState().refreshSessions({ revealImportedProjects: true })
+      const importedSessionIds = (response.entries ?? []).flatMap((entry) =>
+        entry.status !== "failed" && entry.sessionId ? [entry.sessionId] : [],
+      );
+      if (importedSessionIds.length || response.imported > 0) {
+        await useAppStore.getState().refreshSessions({ importedSessionIds })
           .catch(() => setRefreshError(true));
       }
     } catch {
@@ -255,17 +260,40 @@ function CodexChatImportDialog({
         {result && (
           <div className="codex-chat-import-scroll">
             <p role="status">{t("settings.importResult", { imported: result.imported, skipped: result.skipped, failed: result.failed })}</p>
+            {missingAttachments > 0 && (
+              <p>{t("settings.codexChatImport.attachmentsNotImported", { count: missingAttachments })}</p>
+            )}
             {!!result.entries?.length && (
               <ul className="codex-chat-import-results">
-                {result.entries.map((entry) => (
-                  <li key={entry.externalId}>
-                    <span>{resultRows.get(entry.externalId)?.title || entry.externalId}</span>
-                    <span>
-                      {t(`settings.codexChatImport.result.${entry.status}`)}
-                      {entry.code && <> · {t(resultCodeKeys[entry.code] ?? "settings.codexChatImport.unknownResultDetail")}</>}
-                    </span>
-                  </li>
-                ))}
+                {result.entries.map((entry) => {
+                  const count = entry.status === "imported" ? entry.missingAttachments ?? 0 : 0;
+                  const warnings = entry.attachmentWarnings;
+                  const details = warnings ? [
+                    warnings.missing ? t("settings.codexChatImport.attachmentFilesMissing", { count: warnings.missing }) : "",
+                    warnings.unsupported ? t("settings.codexChatImport.attachmentUnsupported", { count: warnings.unsupported }) : "",
+                    warnings.unreadable ? t("settings.codexChatImport.attachmentUnreadable", { count: warnings.unreadable }) : "",
+                  ].filter(Boolean) : [];
+                  const otherCode = entry.code === "ATTACHMENTS_PARTIAL" ? undefined : entry.code;
+                  return (
+                    <li key={entry.externalId}>
+                      <span>{resultRows.get(entry.externalId)?.title || entry.externalId}</span>
+                      <span className="codex-chat-import-result-status">{t(`settings.codexChatImport.result.${entry.status}`)}</span>
+                      {otherCode && (
+                        <span className="codex-chat-import-result-detail">
+                          {t(resultCodeKeys[otherCode] ?? "settings.codexChatImport.unknownResultDetail")}
+                        </span>
+                      )}
+                      {count > 0 && (
+                        <span className="codex-chat-import-result-detail">
+                          {details.join(" · ") || t("settings.codexChatImport.attachmentsNotImported", { count })}
+                        </span>
+                      )}
+                      {entry.code === "ATTACHMENTS_PARTIAL" && entry.status === "imported" && count === 0 && (
+                        <span className="codex-chat-import-result-detail">{t(resultCodeKeys.ATTACHMENTS_PARTIAL)}</span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
             {refreshError && <p role="alert">{t("settings.codexChatImport.refreshFailed")}</p>}

@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { stripWinLongPrefix } from "../path-utils";
 import { convertCodexItem, enrichCodexMessages, itemTime, legacySyntheticText, userText } from "./codex-items";
-import { readRollout, scanRollout } from "./codex-rollout";
+import { codexUserPromptKey, readRollout, scanRollout } from "./codex-rollout";
 import { applyCodexDesktopProjects } from "./codex-desktop-projects";
 import {
   archiveFileId,
@@ -236,6 +236,27 @@ async function indexedMessages(root: string, summary: ExternalSessionSummary) {
   });
 }
 
+function addNamedImageFallbacks(
+  messages: ImportedUiMessage[],
+  namedImages: ReadonlyMap<string, ReadonlyMap<string, string | null> | null>,
+) {
+  const indexedPrompts = new Map<string, ImportedUiMessage | null>();
+  for (const message of messages) {
+    if (message.role !== "user" || !message.turnId) continue;
+    const key = codexUserPromptKey(message.turnId, message.content);
+    if (namedImages.has(key)) indexedPrompts.set(key, indexedPrompts.has(key) ? null : message);
+  }
+  for (const [key, images] of namedImages) {
+    const message = indexedPrompts.get(key);
+    if (!images || !message?.sourceImages) continue;
+    message.sourceImages = message.sourceImages.map((source) => {
+      if (!("path" in source)) return source;
+      const fallbackDataUrl = images.get(source.path);
+      return fallbackDataUrl ? { ...source, fallbackDataUrl } : source;
+    });
+  }
+}
+
 export async function convertCodexHistory(summary: ExternalSessionSummary): Promise<ImportedSession> {
   const root = summary.codexSource?.root ?? codexHistoryRoot();
   const [indexed, filePath] = await Promise.all([
@@ -254,6 +275,8 @@ export async function convertCodexHistory(summary: ExternalSessionSummary): Prom
   if (!hasIndex && !rollout) throw new Error("The Codex transcript is unavailable");
 
   const messages = indexed?.messages ?? [];
+  // Only reconcile raw image bytes to a unique indexed prompt in the same turn.
+  if (rollout?.namedUserImages.size) addNamedImageFallbacks(messages, rollout.namedUserImages);
   const ids = new Set(messages.map((message) => message.id));
   for (const message of rollout?.messages ?? []) {
     if (!ids.has(message.id)) {
@@ -266,7 +289,10 @@ export async function convertCodexHistory(summary: ExternalSessionSummary): Prom
     if (!raw?.sourceImages) continue;
     const images = message.sourceImages ? [...message.sourceImages] : [];
     for (const image of raw.sourceImages) {
-      if (!images.some((candidate) => JSON.stringify(candidate) === JSON.stringify(image))) images.push(image);
+      const hasImage = images.some((candidate) => "path" in image
+        ? "path" in candidate && candidate.path === image.path
+        : ("dataUrl" in candidate ? candidate.dataUrl : candidate.fallbackDataUrl) === image.dataUrl);
+      if (!hasImage) images.push(image);
     }
     message.sourceImages = images;
   }

@@ -223,8 +223,11 @@ export interface ImportSelection {
 export interface ImportResultEntry {
   source: ImportSource;
   externalId: string;
+  sessionId?: string;
   status: "imported" | "skipped" | "failed";
   code?: string;
+  missingAttachments?: number;
+  attachmentWarnings?: { missing: number; unsupported: number; unreadable: number };
 }
 
 export interface ImportRunResult {
@@ -2187,6 +2190,7 @@ export const api = {
       pluginId?: string;
       projectPath?: string | null;
       selectSessionId?: string;
+      importedSessionIds?: string[];
       /**
        * The one session whose transcript changed. A plugin message write names
        * it so the shell can repaint an already open transcript (ADR 0339).
@@ -2202,6 +2206,7 @@ export const api = {
           pluginId?: string;
           projectPath?: string | null;
           selectSessionId?: string;
+          importedSessionIds?: string[];
           sessionId?: string;
         },
       ),

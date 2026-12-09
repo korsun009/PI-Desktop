@@ -1098,6 +1098,10 @@ export const ru: EnglishCatalog = {
       folderUnavailable: "Папка проекта недоступна.",
       chatFailed: "Не удалось прочитать или сохранить чат.",
       attachmentsPartial: "Часть вложений не удалось импортировать.",
+      attachmentsNotImported: "Вложения не перенесены — {{count}}",
+      attachmentFilesMissing: "Файлов нет — {{count}}",
+      attachmentUnsupported: "Недоступные пути или форматы — {{count}}",
+      attachmentUnreadable: "Ошибки чтения или записи — {{count}}",
       archiveFlagUnavailable: "Чат импортирован, но отметку архива не удалось сохранить.",
       unknownResultDetail: "Подробности недоступны.",
       result: {

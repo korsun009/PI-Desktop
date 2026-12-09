@@ -14,8 +14,9 @@ type Candidate = {
   projectPath: string | null;
   archived?: boolean;
 };
-type Entry = { source?: string; externalId?: string; status: string; code?: string };
+type Entry = { source?: string; externalId?: string; sessionId?: string; status: string; code?: string };
 type Result = { imported: number; skipped: number; failed: number; entries: Entry[] };
+type OnImported = (sessionIds: string[]) => void;
 
 let dispatch: ((argv: readonly string[]) => void) | undefined;
 const queued: Array<readonly string[]> = [];
@@ -32,7 +33,7 @@ function pathKey(value: string) {
   return process.platform === "win32" ? clean.toLowerCase() : clean;
 }
 
-async function runCommand(request: CodexImportCommandRequest, invoke: Invoke, onImported: () => void) {
+async function runCommand(request: CodexImportCommandRequest, invoke: Invoke, onImported: OnImported) {
   const scan = await invoke(IPC.invoke.sessionImportScan) as {
     sessions: Candidate[]; truncated?: Record<string, number>;
   };
@@ -54,11 +55,13 @@ async function runCommand(request: CodexImportCommandRequest, invoke: Invoke, on
     ...(request.targetProjectPath ? { targetProjectPath: request.targetProjectPath } : {}),
   }));
   const result = await invoke(IPC.invoke.sessionImportRun, [selection]) as Result;
-  if (result.imported) onImported();
+  const sessionIds = result.entries.flatMap((entry) =>
+    entry.status !== "failed" && entry.sessionId ? [entry.sessionId] : []);
+  if (sessionIds.length) onImported(sessionIds);
   return { ...result, failed: result.failed + invalid.length, entries: [...result.entries, ...invalid] };
 }
 
-export function startCodexImportCommands(tempDir: string, invoke: Invoke, onImported: () => void): void {
+export function startCodexImportCommands(tempDir: string, invoke: Invoke, onImported: OnImported): void {
   let pending = Promise.resolve();
   dispatch = (argv) => {
     pending = pending.then(async () => {

@@ -826,8 +826,11 @@ export function useAppShellRuntime() {
     const offLanCatalog = subscribeLanCatalogSync();
     const offSessionsChanged = api.onSessionsChanged((event) => {
       const store = useAppStore.getState();
+      if (event.reason === "session.import" && event.importedSessionIds?.length) {
+        void store.refreshSessions({ importedSessionIds: event.importedSessionIds }).catch(() => undefined);
+        return;
+      }
       const revealImportedProjects =
-        event.reason === "session.import" ||
         event.reason === "plugin.session.import" ||
         event.reason === "plugin.session.importBatch";
       void store

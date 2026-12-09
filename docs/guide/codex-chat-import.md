@@ -5,6 +5,8 @@ project, select individual chats or entire groups, and enable the archive only
 when you want to include archived chats. Imported archived chats retain their
 archive status. An existing project folder can be selected as the destination.
 The list shows user chats and omits internal Codex subagent runs.
+Projects of selected, successfully imported chats open in the sidebar while
+the current workspace stays active.
 
 ## PowerShell
 
@@ -30,14 +32,17 @@ $preview.sessions | Format-Table externalId, title, projectPath, archived
 
 Use `-All` to import across projects, `-IncludeArchived` to include archived
 chats, and `-AsJson` for JSON output. Import results include counts and one
-entry for each selected chat. The script emits the result and reports an error
-when any chat fails. If a batch outlasts the wait, it may still complete in the
-app. Set `-TimeoutSeconds` for longer batches.
+entry for each selected chat. Attachment warnings include counts for missing
+files, unsupported paths or formats, and read or write errors. The activity
+log records batch counts for chats and attachments. The script emits the
+result and reports an error when any chat fails. If a batch outlasts the
+wait, it may still complete in the app. Set `-TimeoutSeconds` for longer batches.
 
 Only existing local project folders are attached. A missing original folder
 keeps the transcript accessible without a project, while an invalid explicit
 destination is reported for that selection. A subsequent import skips chats
-that have already been imported. Import is a snapshot of the selected chats.
+that have already been imported and shows their existing projects in the
+sidebar. Import is a snapshot of the selected chats.
 
 Supported history includes messages, readable reasoning summaries, historical
 model labels when available, recognized tool activity and recoverable images.

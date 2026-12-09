@@ -979,8 +979,10 @@ system while preserving their different data ownership:
   supports text search, project and individual selection, and a separate
   archive opt-in. Assigning a different project uses an existing folder.
 - The importer displays per-chat outcomes and continues after individual chat
-  or attachment errors. The same host-owned session import is available to
-  the PowerShell command on Windows and to plugins through the session API.
+  or attachment errors, with counts and reasons for missing attachments.
+  Explicit Codex imports show the projects of successfully imported or
+  already present chats in the sidebar without switching the active project.
+  PowerShell applies the same behavior on Windows.
 
 ### Project archive
 - Reuses the durable Projects index as a settings-scale management surface

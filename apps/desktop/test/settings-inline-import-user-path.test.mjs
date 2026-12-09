@@ -69,6 +69,7 @@ const builtinSkill = {
 };
 let builtinSkillSetCall;
 let codexScanCount = 0;
+let codexImportCompleted = false;
 const codexChat = {
   source: "codex",
   externalId: "active-tunyx",
@@ -127,18 +128,26 @@ window.piDesktop = {
         data = { sessions: codexScanCount === 2 ? [] : codexChats };
         break;
       case IPC.invoke.sessionImportRun:
+        codexImportCompleted = true;
         data = {
           imported: 1,
           skipped: 0,
           failed: 1,
           entries: [
-            { source: "codex", externalId: "active-tunyx", status: "imported", code: "ATTACHMENTS_PARTIAL" },
+            {
+              source: "codex", externalId: "active-tunyx", sessionId: "import-codex-active-tunyx",
+              status: "imported", code: "ATTACHMENTS_PARTIAL", missingAttachments: 3,
+              attachmentWarnings: { missing: 2, unsupported: 1, unreadable: 0 },
+            },
             { source: "codex", externalId: "archived-tunyx", status: "failed", code: "PROJECT_PATH_UNAVAILABLE" },
           ],
         };
         break;
       case IPC.invoke.sessionList:
-        data = { sessions: [] };
+        data = { sessions: codexImportCompleted ? [{
+          ...codexChat, source: "codex", id: "import-codex-active-tunyx",
+          projectPath: "X:/Documents/tunyx", messageCount: 2, mode: "agent",
+        }] : [] };
         break;
       case IPC.invoke.mcpImportScan:
         data = { candidates: imported ? [] : [candidate], sources: [] };
@@ -392,6 +401,11 @@ async function codexChatImportProbe() {
   await waitFor(() => hint("1 imported, 0 skipped, 1 failed"), "Import totals were not shown");
   const result = dialog().textContent;
   await waitFor(() => calls.some((call) => call.channel === IPC.invoke.sessionList), "Sidebar sessions were not refreshed");
+  await waitFor(() => useAppStore.getState().openProjectPaths.includes("X:/Documents/tunyx"),
+    "Imported Tunyx chat never opened its project in the sidebar");
+  if (useAppStore.getState().workspace?.path !== projectPath) {
+    throw new Error("Opening the imported project group must not switch the current project");
+  }
   click("Close");
   if (dialog() || !document.querySelector('[data-surface="settings-dialog"]')) {
     throw new Error("Closing the importer must return to the open settings page");
@@ -558,8 +572,9 @@ app.whenReady().then(async () => {
       { source: "codex", externalId: "active-tunyx", targetProjectPath: "X:\\Documents\\tunyx" },
       { source: "codex", externalId: "archived-tunyx", targetProjectPath: "X:\\Documents\\tunyx" },
     ]);
-    assert.match(result.codexImport.result, /Tunyx migrationImported · Some attachments could not be imported/);
-    assert.match(result.codexImport.result, /Archived TunyxFailed · The project folder is unavailable/);
+    assert.match(result.codexImport.result, /Attachments not imported — 3/);
+    assert.match(result.codexImport.result, /Tunyx migrationImportedMissing files — 2 · Unsupported paths or formats — 1/);
+    assert.match(result.codexImport.result, /Archived TunyxFailedThe project folder is unavailable/);
   } finally {
     await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

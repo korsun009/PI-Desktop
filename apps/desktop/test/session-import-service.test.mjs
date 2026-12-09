@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,12 @@ register(new URL("helpers/ts-import-hooks.mjs", import.meta.url));
 const { createSessionImportService } = await import(
   "../electron/main/importers/session-import-service.ts"
 );
+const { materializeImportedImages } = await import("../electron/main/importers/imported-images.ts");
+
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/V0AAAAASUVORK5CYII=", "base64",
+);
+const inlineImage = { dataUrl: `data:image/png;base64,${png.toString("base64")}` };
 
 const make = (externalId, projectPath = null, archived = false) => ({
   source: "codex", externalId, title: externalId, projectPath, archived,
@@ -57,4 +63,104 @@ test("rejects unscanned selections, skips absent explicit folders, and continues
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("reports per-chat attachment counts and keeps importing valid media", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-import-partial-images-"));
+  try {
+    const workspace = join(root, "project");
+    const valid = join(workspace, "valid.png");
+    const untrusted = join(root, "untrusted.png");
+    const unsupported = join(workspace, "unsupported.svg");
+    const missing = join(workspace, "missing.png");
+    await mkdir(workspace);
+    await Promise.all([writeFile(valid, png), writeFile(untrusted, png), writeFile(unsupported, png)]);
+    const candidates = [make("partial", workspace), make("complete", workspace), make("pathless", missing)];
+    const saved = new Map();
+    const service = createSessionImportService({
+      dataDir: root,
+      scan: async () => ({ sessions: candidates, truncated: {} }),
+      convert: async ({ externalId, projectPath }) => ({
+        session: { id: externalId, projectPath },
+        messages: [{ id: "message", sourceImages: externalId === "partial"
+          ? [{ path: valid }, { path: missing }, { path: unsupported }, { path: untrusted }, inlineImage]
+          : externalId === "pathless" ? [{ path: missing }] : [inlineImage] }],
+      }),
+      prepareAttachments: materializeImportedImages,
+    });
+    await service.scan();
+    const result = await service.run(candidates.map(({ externalId }) => select(externalId)), async ({ session, messages }) => {
+      saved.set(session.id, messages[0]);
+      return true;
+    });
+
+    assert.equal(result.imported, 3);
+    assert.deepEqual(result.entries.map(({ code, missingAttachments, attachmentWarnings }) => ({
+      code, missingAttachments, attachmentWarnings,
+    })), [
+      { code: "ATTACHMENTS_PARTIAL", missingAttachments: 3, attachmentWarnings: { missing: 1, unsupported: 2, unreadable: 0 } },
+      { code: undefined, missingAttachments: undefined, attachmentWarnings: undefined },
+      { code: "PROJECT_PATH_UNAVAILABLE", missingAttachments: 1, attachmentWarnings: { missing: 1, unsupported: 0, unreadable: 0 } },
+    ]);
+    assert.equal(saved.get("partial").attachments.length, 1);
+    assert.ok(!("sourceImages" in saved.get("partial")));
+    assert.deepEqual(await readFile(join(root, saved.get("partial").attachments[0].ref)), png);
+    assert.equal(saved.get("complete").attachments.length, 1);
+    assert.equal(saved.get("pathless").attachments, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("counts an attachment store failure separately from an absent source", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-import-unwritable-images-"));
+  try {
+    await writeFile(join(root, "attachments"), "not a directory");
+    const session = {
+      session: { projectPath: root },
+      messages: [{ sourceImages: [inlineImage, { path: join(root, "missing.png") }] }],
+    };
+    assert.deepEqual(await materializeImportedImages(root, session), { missing: 1, unsupported: 0, unreadable: 1 });
+    assert.ok(!("sourceImages" in session.messages[0]));
+    assert.equal(session.messages[0].attachments, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("skips known imported chats before staging and falls back when listing fails", async () => {
+  const candidates = [make("known"), make("new")];
+  const prepared = [];
+  const saved = [];
+  let listAvailable = true;
+  const service = createSessionImportService({
+    dataDir: "unused",
+    scan: async () => ({ sessions: candidates, truncated: {} }),
+    existingSessions: async () => {
+      if (!listAvailable) throw new Error("host session list unavailable");
+      return new Set(["import-codex-known"]);
+    },
+    convert: async ({ externalId }) => ({ session: { id: `import-codex-${externalId}` }, messages: [] }),
+    prepareAttachments: async (_dataDir, { session }) => {
+      prepared.push(session.id);
+      return { missing: 0, unsupported: 0, unreadable: 0 };
+    },
+  });
+  const save = async ({ session }) => {
+    saved.push(session.id);
+    return session.id === "import-codex-new";
+  };
+  await service.scan();
+  const result = await service.run([select("known"), select("new"), select("new")], save);
+  assert.deepEqual(result.entries.map(({ status, sessionId }) => [status, sessionId]), [
+    ["skipped", "import-codex-known"], ["imported", "import-codex-new"], ["skipped", "import-codex-new"],
+  ]);
+  assert.deepEqual(prepared, ["import-codex-new"]);
+  assert.deepEqual(saved, prepared);
+
+  listAvailable = false;
+  const fallback = await service.run([select("known")], save);
+  assert.equal(fallback.skipped, 1);
+  assert.deepEqual(prepared, ["import-codex-new", "import-codex-known"]);
+  assert.deepEqual(saved, prepared);
 });

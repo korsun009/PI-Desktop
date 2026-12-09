@@ -277,6 +277,62 @@ test("falls back to compressed legacy messages, tool output and cached images", 
   });
 });
 
+test("recovers a missing local image from its matching projected user message", async () => {
+  const { scanCodexHistory, convertCodexHistory } = await import("../electron/main/importers/codex-history.ts");
+  const { materializeImportedImages } = await import("../electron/main/importers/imported-images.ts");
+  await fixture(async (root) => {
+    const rollout = join(root, "sessions", `rollout-${rootId}.jsonl.zst`);
+    const screenshot = join(root, "deleted", "screenshot.png");
+    const different = join(root, "other", "screenshot.png");
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/V0AAAAASUVORK5CYII=";
+    const prompt = "# Files mentioned by the user:\n\n## My request for Codex:\nCheck the screenshot.";
+    const indexedItem = { type: "userMessage", content: [{ type: "text", text: prompt }, { type: "localImage", path: screenshot }] };
+    const images = (path) => record("response_item", {
+      type: "message", role: "user", content: [
+        { type: "input_text", text: prompt },
+        { type: "input_text", text: `<image name=[Image #1] path="${path}">` },
+        { type: "input_image", image_url: png },
+        { type: "input_text", text: "</image>" },
+      ],
+    });
+    stateDb(root, [[rootId, rollout, 0]]);
+    await writeRollout(rollout, [
+      record("session_meta", { id: rootId, cwd: root }),
+      record("turn_context", { turn_id: "good" }), images(screenshot),
+      record("turn_context", { turn_id: "wrong-path" }), images(different),
+      record("turn_context", { turn_id: "ambiguous" }), images(screenshot),
+    ]);
+    const db = new DatabaseSync(join(root, "thread_history_1.sqlite"));
+    try {
+      db.exec(`
+        CREATE TABLE thread_items (
+          thread_id TEXT, turn_id TEXT, item_id TEXT, rollout_ordinal INTEGER, item_json TEXT
+        );
+      `);
+      const insert = db.prepare("INSERT INTO thread_items VALUES (?, ?, ?, ?, ?)");
+      for (const [ordinal, [id, turn]] of [["one", "good"], ["two", "wrong-path"], ["three", "ambiguous"], ["four", "ambiguous"]].entries()) {
+        insert.run(rootId, turn, id, ordinal, JSON.stringify(indexedItem));
+      }
+    } finally {
+      db.close();
+    }
+
+    const [summary] = (await scanCodexHistory(root)).sessions;
+    const converted = await convertCodexHistory(summary);
+    const { messages } = converted;
+    assert.deepEqual(messages.map(({ id }) => id), ["one", "two", "three", "four"]);
+    assert.ok(messages.every(({ content }) => content === prompt));
+    assert.deepEqual(messages.map(({ sourceImages }) => sourceImages), [
+      [{ path: screenshot, fallbackDataUrl: png }],
+      [{ path: screenshot }], [{ path: screenshot }], [{ path: screenshot }],
+    ]);
+    assert.deepEqual(await materializeImportedImages(root, converted, root), { missing: 3, unsupported: 0, unreadable: 0 });
+    assert.equal(messages[0].attachments[0].name, "screenshot.png");
+    assert.ok(messages.slice(1).every(({ attachments }) => !attachments));
+    assert.ok(messages.every((message) => !("sourceImages" in message)));
+  });
+});
+
 test("follows a relocated rollout and adds events newer than the SQLite projection", async () => {
   const { scanCodexHistory, convertCodexHistory } = await import("../electron/main/importers/codex-history.ts");
   await fixture(async (root) => {

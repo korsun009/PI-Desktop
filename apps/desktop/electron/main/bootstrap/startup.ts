@@ -320,9 +320,6 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         data: String(error),
       });
     }
-    startCodexImportCommands(app.getPath("temp"), invokeIpc, () => {
-      sendToRenderer(IPC.event.sessionsChanged, { reason: "session.import" });
-    });
     if (!bootError) planUiProbe.install();
     const scheduledRunner = createScheduledRunner({
       getHost,
@@ -447,6 +444,9 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       sendToRenderer(IPC.event.hostStatus, bootHostStatus(bootError));
       state.applicationBooted = true;
       flushPendingApplicationMenuCommands();
+      startCodexImportCommands(app.getPath("temp"), invokeIpc, (importedSessionIds) => {
+        sendToRenderer(IPC.event.sessionsChanged, { reason: "session.import", importedSessionIds });
+      });
     }, 300);
 
     // Headless boot probe for automated e2e (scripts/e2e-electron-boot.mjs):

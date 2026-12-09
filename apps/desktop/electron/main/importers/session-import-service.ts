@@ -1,7 +1,8 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute, normalize } from "node:path";
 import { stripWinLongPrefix } from "../path-utils";
-import type { ExternalSessionSummary, ExternalSource, ImportedSession } from "./types";
+import type { ImportedAttachmentWarnings } from "./imported-images";
+import { importedSessionId, type ExternalSessionSummary, type ExternalSource, type ImportedSession } from "./types";
 
 type ImportCode = "INVALID_SELECTION" | "PROJECT_PATH_UNAVAILABLE" | "IMPORT_FAILED" | "ATTACHMENTS_PARTIAL" |
   "ARCHIVE_FLAG_UNAVAILABLE";
@@ -12,6 +13,7 @@ type BatchEntry = {
   status: "imported" | "skipped" | "failed";
   code?: ImportCode;
   missingAttachments?: number;
+  attachmentWarnings?: ImportedAttachmentWarnings;
 };
 
 type Scan = () => Promise<{
@@ -22,8 +24,9 @@ type Save = (session: ImportedSession) => Promise<boolean>;
 type Dependencies = {
   dataDir: string;
   scan: Scan;
+  existingSessions?: () => Promise<ReadonlySet<string>>;
   convert: (candidate: ExternalSessionSummary) => Promise<ImportedSession>;
-  prepareAttachments?: (dataDir: string, session: ImportedSession, codexRoot?: string) => Promise<number>;
+  prepareAttachments?: (dataDir: string, session: ImportedSession, codexRoot?: string) => Promise<ImportedAttachmentWarnings>;
   archiveImported?: (sessionId: string) => void;
 };
 
@@ -66,6 +69,13 @@ export function createSessionImportService(deps: Dependencies) {
       const snapshot = catalog;
       const batch = pending.then(async () => {
         const entries: BatchEntry[] = [];
+        let existing: ReadonlySet<string> | undefined;
+        try {
+          existing = await deps.existingSessions?.();
+        } catch {
+          // A failed preflight leaves the native save as the authority for duplicates.
+        }
+        const knownIds = new Set(existing);
         for (const selection of Array.isArray(selections) ? selections : []) {
           const key = selectionKey(selection);
           const source = key ? snapshot.get(key) : undefined;
@@ -84,10 +94,19 @@ export function createSessionImportService(deps: Dependencies) {
               entries.push({ ...origin, status: "failed", code: "PROJECT_PATH_UNAVAILABLE" });
               continue;
             }
+            const sessionId = importedSessionId(source.source, source.externalId);
+            if (knownIds.has(sessionId)) {
+              entries.push({ ...origin, sessionId, status: "skipped" });
+              continue;
+            }
             const converted = await deps.convert(source);
             converted.session.projectPath = projectPath;
-            const missingAttachments = await deps.prepareAttachments?.(deps.dataDir, converted, source.codexSource?.root) ?? 0;
+            const attachmentWarnings = await deps.prepareAttachments?.(deps.dataDir, converted, source.codexSource?.root);
+            const missingAttachments = attachmentWarnings
+              ? attachmentWarnings.missing + attachmentWarnings.unsupported + attachmentWarnings.unreadable
+              : 0;
             const imported = await save(converted);
+            knownIds.add(converted.session.id);
             let code: ImportCode | undefined = folder && !projectPath
               ? "PROJECT_PATH_UNAVAILABLE"
               : missingAttachments ? "ATTACHMENTS_PARTIAL" : undefined;
@@ -103,7 +122,7 @@ export function createSessionImportService(deps: Dependencies) {
               sessionId: converted.session.id,
               status: imported ? "imported" : "skipped",
               ...(code ? { code } : {}),
-              ...(missingAttachments ? { missingAttachments } : {}),
+              ...(missingAttachments ? { missingAttachments, attachmentWarnings } : {}),
             });
           } catch {
             entries.push({ ...origin, status: "failed", code: "IMPORT_FAILED" });

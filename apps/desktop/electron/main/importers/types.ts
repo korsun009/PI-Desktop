@@ -24,7 +24,7 @@ export interface ExternalSessionSummary {
   codexSource?: { root: string; providerId?: string; reasoningEffort?: string };
 }
 
-export type ImportedSourceImage = { dataUrl: string } | { path: string };
+export type ImportedSourceImage = { dataUrl: string } | { path: string; fallbackDataUrl?: string };
 
 export interface ImportedUiMessage {
   id: string;

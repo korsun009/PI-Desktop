@@ -738,6 +738,12 @@ export function registerSessionIpc({
     scan: scanAllSources,
     convert: convertSession,
     prepareAttachments: materializeImportedImages,
+    async existingSessions() {
+      const host = getHost();
+      if (!host) throw new Error("host unavailable");
+      const { sessions } = await host.call<{ sessions: Array<{ id: string }> }>("session.list");
+      return new Set(sessions.map(({ id }) => id));
+    },
     archiveImported(sessionId) {
       if (readSidebarBackup(dataDir) === null) {
         writeSidebarBackup(dataDir, { openProjectPaths: [], sessionMeta: {}, projectMeta: {}, sessionView: {} });
@@ -754,8 +760,22 @@ export function registerSessionIpc({
       const response = await importHost.call<{ imported: boolean }>("session.import", { session, messages });
       return response.imported === true;
     });
+    const attachmentWarnings = { missing: 0, unsupported: 0, unreadable: 0 };
+    let attachmentsNotImported = 0;
+    for (const entry of result.entries) {
+      if (entry.status !== "imported") continue;
+      attachmentsNotImported += entry.missingAttachments ?? 0;
+      if (entry.attachmentWarnings) {
+        attachmentWarnings.missing += entry.attachmentWarnings.missing;
+        attachmentWarnings.unsupported += entry.attachmentWarnings.unsupported;
+        attachmentWarnings.unreadable += entry.attachmentWarnings.unreadable;
+      }
+    }
     logger.app("session", "info", "session import finished", {
-      data: { imported: result.imported, skipped: result.skipped, failed: result.failed },
+      data: {
+        imported: result.imported, skipped: result.skipped, failed: result.failed,
+        ...(attachmentsNotImported ? { attachmentsNotImported, attachmentWarnings } : {}),
+      },
     });
     return result;
   });

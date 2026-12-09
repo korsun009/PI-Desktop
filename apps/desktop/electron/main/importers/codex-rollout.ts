@@ -110,6 +110,30 @@ interface LegacyCall {
   base: CodexItemMessage;
 }
 
+export function codexUserPromptKey(turnId: string, text: string): string {
+  return JSON.stringify([turnId, text]);
+}
+
+function namedImageFallbacks(item: CodexObject, base: CodexItemMessage) {
+  if (!base.turnId || item.type !== "message" || item.role !== "user" || !Array.isArray(item.content)) return;
+  const [prompt, ...parts] = item.content.map(object);
+  const text = prompt?.type === "input_text" ? string(prompt.text) : undefined;
+  if (!text || parts.length < 3) return;
+
+  const images = new Map<string, string | null>();
+  for (let index = 1; index < parts.length - 1; index++) {
+    const opening = parts[index - 1];
+    const closing = parts[index + 1];
+    if (opening?.type !== "input_text" || closing?.type !== "input_text" ||
+      string(closing.text)?.trim() !== "</image>" || parts[index]?.type !== "input_image") continue;
+    const imagePath = /^<image name=\[[^\]\r\n]+\] path="([^"\r\n]+)">$/.exec(string(opening.text)?.trim() ?? "")?.[1];
+    if (!imagePath) continue;
+    const image = convertCodexItem({ ...item, content: [parts[index]] }, base, false)?.sourceImages?.[0];
+    if (image && "dataUrl" in image) images.set(imagePath, images.has(imagePath) ? null : image.dataUrl);
+  }
+  if (images.size) return { key: codexUserPromptKey(base.turnId, text), images };
+}
+
 /** When the SQLite transcript is available, read only rollout metadata and
  * image-bearing input events absent from that projection. */
 export async function readRollout(
@@ -121,6 +145,7 @@ export async function readRollout(
   const messages: Array<{ index: number; message: ImportedUiMessage }> = [];
   const turns = new Map<string, CodexTurnContext>();
   const userImages = new Map<string, ImportedUiMessage>();
+  const namedUserImages = new Map<string, ReadonlyMap<string, string | null> | null>();
   const seen = new Set<string>();
   const calls = new Map<string, LegacyCall>();
   let currentTurn: string | undefined;
@@ -159,6 +184,10 @@ export async function readRollout(
       createdAt: itemTime(row.timestamp, summary.createdAt),
     };
     if (index < projectionEnd) {
+      if (row.type === "response_item") {
+        const named = namedImageFallbacks(item, base);
+        if (named) namedUserImages.set(named.key, namedUserImages.has(named.key) ? null : named.images);
+      }
       if (itemId && (item.type === "userMessage" || item.role === "user")) {
         const message = convertCodexItem(item, base, true);
         if (message?.sourceImages) userImages.set(itemId, message);
@@ -197,5 +226,6 @@ export async function readRollout(
     messages: messages.sort((a, b) => a.index - b.index).map(({ message }) => message),
     turns,
     userImages,
+    namedUserImages,
   };
 }
