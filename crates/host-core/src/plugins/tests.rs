@@ -2747,6 +2747,42 @@ fn a_rejected_grant_keeps_the_installed_version_and_files() {
 }
 
 #[test]
+fn a_registry_write_failure_keeps_the_installed_plugin_and_summary() {
+    let dir = tempdir().unwrap();
+    let id = "fixture.failed-registry";
+    let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);
+    let original = dir.path().join("original");
+    write_id_plugin(&original, id, "original");
+    mgr.install_from_path(original.to_str().unwrap(), local_install("installed"))
+        .unwrap();
+
+    let update = dir.path().join("update");
+    write_id_plugin(&update, id, "updated");
+    let registry = mgr.registry_path();
+    let saved = registry.with_extension("before-failure.json");
+    fs::rename(&registry, &saved).unwrap();
+    fs::create_dir(&registry).unwrap();
+    assert!(mgr
+        .install_from_path(update.to_str().unwrap(), local_install("installed"))
+        .is_err());
+
+    assert_eq!(
+        fs::read_to_string(mgr.installed_dir(id).join("main.js")).unwrap(),
+        "// original\n"
+    );
+    assert_eq!(mgr.get(id).unwrap().name, "original");
+    fs::remove_dir(&registry).unwrap();
+    fs::rename(saved, registry).unwrap();
+    assert_eq!(
+        PluginManager::new(dir.path(), MarketChannel::Official, None)
+            .get(id)
+            .unwrap()
+            .name,
+        "original"
+    );
+}
+
+#[test]
 fn an_id_differing_only_in_case_cannot_take_over_an_installed_plugin() {
     let dir = tempdir().unwrap();
     let mut mgr = PluginManager::new(dir.path(), MarketChannel::Official, None);

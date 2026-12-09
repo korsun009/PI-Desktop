@@ -29,6 +29,7 @@ import {
   type UpdateState,
 } from "@pi-desktop/shared";
 import type { Logger } from "./logger";
+import { RELEASES_URL } from "./release-origin";
 import { parseAllowedExternalUrl } from "./safe-open-external";
 import {
   defaultUpdateCacheBasePath,
@@ -71,7 +72,7 @@ function createRelocatedUpdater(
   return platform === "win32" ? new RelocatedNsisUpdater(baseCachePath) : null;
 }
 
-export const RELEASES_URL = "https://github.com/korsun009/PI-Desktop/releases";
+export { RELEASES_URL };
 
 const AUTO_CHECK_INITIAL_DELAY_MS = 15_000;
 const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;

@@ -302,18 +302,34 @@ impl PluginManager {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(path, serde_json::to_string_pretty(&self.runtime)?)?;
-        Ok(())
+        let bytes = serde_json::to_vec_pretty(&self.runtime)?;
+        let staged = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| -> Result<()> {
+            let mut file = fs::File::create(&staged)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&staged, &path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&staged);
+        }
+        result
     }
 
     pub(crate) fn upsert_summary(&mut self, summary: PluginSummary) -> Result<PluginSummary> {
+        let previous = self.runtime.clone();
         self.runtime.retain(|p| p.id != summary.id);
         // The row is stored as the author wrote it and localized on the way
         // out, so every reader of this summary gets the same treatment as
         // `list()` and `get()`.
         let response = summary.localized(&self.locale);
         self.runtime.push(summary);
-        self.save()?;
+        if let Err(error) = self.save() {
+            self.runtime = previous;
+            return Err(error);
+        }
         Ok(response)
     }
 

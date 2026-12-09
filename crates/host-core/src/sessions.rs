@@ -1320,7 +1320,9 @@ fn insert_recovered_session_row(
 /// Restore a missing sessions row (and its search index) from an orphaned
 /// JSONL transcript. Returns true when a row was inserted (D318).
 pub fn restore_orphaned_session(db: &Database, session_id: &str) -> Result<bool> {
-    if session_created_at(db, session_id).is_ok() {
+    if session_created_at(db, session_id).is_ok()
+        || db.kv_get(PENDING_TRANSCRIPT_DELETION, session_id)?.is_some()
+    {
         return Ok(false);
     }
     let path = transcripts::transcript_path(db.data_dir(), session_id)?;
@@ -1392,6 +1394,19 @@ pub fn restore_orphaned_session(db: &Database, session_id: &str) -> Result<bool>
 /// Boot sweep: every live transcript whose sessions row is gone is reinserted
 /// so the sidebar and the persistence outbox can see it again (D318).
 pub fn recover_orphaned_sessions(db: &Database) -> Result<usize> {
+    let pending_deletions = {
+        let mut stmt = db.conn().prepare_cached("SELECT key FROM kv WHERE ns = ?1")?;
+        let rows = stmt.query_map([PENDING_TRANSCRIPT_DELETION], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for session_id in pending_deletions {
+        if session_created_at(db, &session_id).is_ok() {
+            // A reimport can deliberately reuse a previously deleted id.
+            db.kv_delete(PENDING_TRANSCRIPT_DELETION, &session_id)?;
+        } else {
+            finish_transcript_deletion(db, &session_id);
+        }
+    }
     let mut restored = 0;
     for session_id in transcripts::list_transcript_sessions(db.data_dir())? {
         match restore_orphaned_session(db, &session_id) {
@@ -1409,6 +1424,9 @@ fn ensure_session_for_append(db: &Database, session_id: &str) -> Result<String> 
     match session_created_at(db, session_id) {
         Ok(created) => Ok(created),
         Err(error) if error.to_string().starts_with("session not found") => {
+            if db.kv_get(PENDING_TRANSCRIPT_DELETION, session_id)?.is_some() {
+                return Err(error);
+            }
             if restore_orphaned_session(db, session_id)? {
                 return session_created_at(db, session_id);
             }
@@ -2214,17 +2232,42 @@ pub fn configure_session_with_mode_snapshot(
     session_summary(db, id)
 }
 
+const PENDING_TRANSCRIPT_DELETION: &str = "sessionTranscriptDeletion";
+
 pub fn delete_session(db: &Database, id: &str) -> Result<bool> {
-    let n = db
-        .conn()
-        .prepare_cached("DELETE FROM sessions WHERE id = ?1")?
-        .execute(params![id])?;
+    delete_session_where(db, "DELETE FROM sessions WHERE id = ?1", id, params![id])
+}
+
+pub(crate) fn delete_session_where(
+    db: &Database,
+    sql: &str,
+    id: &str,
+    args: impl rusqlite::Params,
+) -> Result<bool> {
+    let tx = db.conn().unchecked_transaction()?;
+    let n = tx.prepare_cached(sql)?.execute(args)?;
     if n > 0 {
-        // Here rather than in the RPC handler so every deletion path (UI,
-        // failed scheduled-run cleanup) also drops the transcript files.
-        transcripts::remove_session_files(db.data_dir(), id);
+        queue_transcript_deletion(db, id)?;
+    }
+    tx.commit()?;
+    if n > 0 {
+        finish_transcript_deletion(db, id);
     }
     Ok(n > 0)
+}
+
+/// Record this in the same transaction that hard-deletes the session row.
+pub(crate) fn queue_transcript_deletion(db: &Database, id: &str) -> Result<()> {
+    // A locked JSONL must not look like a lost index row after restart.
+    db.kv_set(PENDING_TRANSCRIPT_DELETION, id, &serde_json::Value::Bool(true))
+}
+
+pub(crate) fn finish_transcript_deletion(db: &Database, id: &str) {
+    if transcripts::remove_session_files(db.data_dir(), id) {
+        if let Err(error) = db.kv_delete(PENDING_TRANSCRIPT_DELETION, id) {
+            tracing::warn!(session_id = %id, %error, "could not clear completed transcript deletion");
+        }
+    }
 }
 
 pub fn normalize_session_title(title: &str) -> Result<String> {
@@ -3170,15 +3213,14 @@ fn rewrite_transcript_body(db: &Database, session_id: &str, messages: &[UiMessag
     // Stage the index before replacing the file. A rejected row keeps the old
     // transcript, and a failed file replacement rolls the uncommitted index
     // back. Keep the durable transcript ahead of the committed search index.
-    transcripts::write_transcript_with_compactions(
+    transcripts::write_transcript_and_commit(
         db.data_dir(),
         session_id,
         &session_created,
         &records,
         &compactions,
-    )?;
-    tx.commit()?;
-    Ok(())
+        || Ok(tx.commit()?),
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -7043,6 +7085,58 @@ mod tests {
         assert!(delete_session(&db, &session.id).unwrap());
         assert!(!transcript.exists());
         assert!(!revisions.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_deleted_transcript_is_not_restored_on_recovery() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let row = user_msg("m1", "deleted history", "2025-05-01T00:00:00Z");
+        append_message(&db, &session.id, &row, None).unwrap();
+        let transcript = transcripts::transcript_path(db.data_dir(), &session.id).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE
+            .open(&transcript)
+            .unwrap();
+
+        assert!(delete_session(&db, &session.id).unwrap());
+        assert!(transcript.exists(), "Windows must keep the locked file");
+        assert_eq!(recover_orphaned_sessions(&db).unwrap(), 0);
+        assert!(get_session(&db, &session.id).unwrap().is_none());
+        drop(lock);
+        assert_eq!(recover_orphaned_sessions(&db).unwrap(), 0);
+        assert!(!transcript.exists());
+    }
+
+    #[test]
+    fn a_failed_index_commit_leaves_the_previous_transcript() {
+        let db = test_db();
+        let session = create_session(&db, None, None, None, None, None).unwrap();
+        let original = user_msg("m1", "original history", "2025-05-01T00:00:00Z");
+        append_message(&db, &session.id, &original, None).unwrap();
+        let transcript = transcripts::transcript_path(db.data_dir(), &session.id).unwrap();
+        let before = std::fs::read(&transcript).unwrap();
+        db.conn().execute_batch(
+            "CREATE TABLE commit_guard (
+                session_id TEXT NOT NULL REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED
+             );
+             CREATE TRIGGER reject_transcript_commit AFTER UPDATE OF last_seq ON sessions
+             BEGIN
+                INSERT INTO commit_guard VALUES ('missing-session');
+             END;",
+        ).unwrap();
+
+        let replacement = user_msg("m2", "replacement", "2025-05-01T00:00:01Z");
+        assert!(replace_messages(&db, &session.id, &[replacement]).is_err());
+        assert_eq!(std::fs::read(transcript).unwrap(), before);
+        assert_eq!(
+            get_session(&db, &session.id).unwrap().unwrap().messages[0].id,
+            original.id
+        );
     }
 
     #[test]

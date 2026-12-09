@@ -485,6 +485,24 @@ test("backup cleanup preserves a directory moved behind an alias at its former p
   assert.equal(await readFile(join(value.anchor, "Local Storage/old"), "utf8"), "keep the other backup");
 });
 
+test("backup cleanup preserves a new directory at a recorded backup path", { timeout: 60_000 }, async (t) => {
+  const value = await fixture(t);
+  const oldData = value.roots.data;
+  const moved = join(value.root, "saved-backup");
+  await put(join(oldData, "saved"), "keep the original backup");
+  const info = await lstat(oldData, { bigint: true });
+  const browser = await lstat(value.anchor, { bigint: true });
+  const identities = { data: `${info.dev}:${info.ino}`, browser: `${browser.dev}:${browser.ino}` };
+  const backup = { ...value.roots, identities };
+  await rename(oldData, moved);
+  await put(join(oldData, "new-file"), "keep the new directory");
+  const active = { data: join(value.target, "data"), browser: join(value.target, "browser") };
+
+  await assert.rejects(storage.removeBackups([backup], active, value.anchor), /Backup directory changed identity/);
+  assert.equal(await readFile(join(oldData, "new-file"), "utf8"), "keep the new directory");
+  assert.equal(await readFile(join(moved, "saved"), "utf8"), "keep the original backup");
+});
+
 test("storage preferences round-trip pending work atomically and reject malformed pointers", { timeout: 60_000 }, async (t) => {
   const value = await fixture(t); const file = join(value.anchor, storage.STORAGE_PREFERENCE_FILE);
   assert.deepEqual(storage.readStoragePreferences(file, value.roots), { version: 1, roots: value.roots, backups: [] });
@@ -513,7 +531,12 @@ test("setting the path schedules a cold restart, migration switches the pointer 
   await assert.rejects(storage.prepareStorage(value.roots.data, false), (error) => error === exitSignal);
   const complete = storage.readStoragePreferences(file, value.roots);
   assert.deepEqual(complete.roots, { data: join(value.target, "data"), browser: join(value.target, "browser") });
-  assert.deepEqual(complete.backups, [value.roots]);
+  const data = await lstat(value.roots.data, { bigint: true });
+  const browser = await lstat(value.roots.browser, { bigint: true });
+  assert.deepEqual(complete.backups, [{
+    ...value.roots,
+    identities: { data: `${data.dev}:${data.ino}`, browser: `${browser.dev}:${browser.ino}` },
+  }]);
   assert.equal(complete.pending, undefined);
   assert.equal(await readFile(join(complete.roots.data, "sessions/current"), "utf8"), "conversation");
   assert.equal(harness.windows[0].options.webPreferences.partition.startsWith("persist:"), false);
