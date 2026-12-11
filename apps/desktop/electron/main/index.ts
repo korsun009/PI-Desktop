@@ -1205,6 +1205,7 @@ registerShutdownHandlers({
   getSidecar,
   getMcpControl: () => mainState.mcpControl,
   activeTurns,
+  lockAbortReason,
   persistenceOutbox,
   inflightCheckpointer,
   flushEventPersistence: eventPersistence.flush,
