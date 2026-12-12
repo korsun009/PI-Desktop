@@ -1,12 +1,12 @@
 {
   "name": "@pi-desktop/desktop",
-  "version": "0.25.0-beta.2.5",
+  "version": "0.25.0-beta.2.6",
   "desktopName": "pi-desktop.desktop",
   "private": true,
   "description": "PI-Desktop Electron application",
   "homepage": "https://github.com/vastsa/PI-Desktop",
   "author": {
-    "name": "vastsa",
+    "name": "korsyn.<div>",
     "email": "hhxk666@gmail.com"
   },
   "main": "./out/main/index.js",
@@ -132,6 +132,10 @@
       {
         "from": "resources/install-verified-update.ps1",
         "to": "install-verified-update.ps1"
+      },
+      {
+        "from": "resources/pi-update-trust.json",
+        "to": "pi-update-trust.json"
       },
       {
         "from": "../../LICENSE",
