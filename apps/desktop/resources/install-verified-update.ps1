@@ -1,0 +1,131 @@
+param([Parameter(Mandatory=$true)][string]$PlanPath)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$job = (Get-Item -LiteralPath (Split-Path -Parent $PlanPath)).FullName
+if ((Split-Path -Leaf $job) -notmatch '^pi-desktop-update-[0-9a-f-]{36}$') { throw 'Invalid update transaction location' }
+$plan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json
+$installRoot = Split-Path -Parent ([IO.Path]::GetFullPath([string]$plan.executable))
+$profile = [IO.Path]::GetFullPath([string]$plan.dataDir).TrimEnd('\')
+$profileParent = Split-Path -Parent $profile
+if (-not $profileParent -or (Split-Path -Leaf $plan.executable) -ne 'PI-Desktop.exe') { throw 'Invalid update paths' }
+$snapshot = Join-Path $profileParent ('.pi-desktop-profile-' + (Split-Path -Leaf $job))
+$failedProfile = $snapshot + '-failed'
+$child = $null
+$parent = $null
+$snapshotComplete = $false
+$installerStarted = $false
+
+function Write-Result([string]$state, [string]$message) {
+    $payload = [ordered]@{ state = $state; previous = $plan.previousVersion; version = $plan.version; message = $message }
+    $payload | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
+}
+function Confirm-Installer([string]$file, [string]$expected, [string]$folder) {
+    $item = Get-Item -LiteralPath $file
+    if ((Split-Path -Parent $item.FullName) -ine (Join-Path $job $folder) -or
+        $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $expected -notmatch '^[0-9a-f]{128}$' -or
+        (Get-FileHash -LiteralPath $file -Algorithm SHA512).Hash -ine $expected) {
+        throw 'Staged update package did not pass verification'
+    }
+}
+function Assert-ProfileTree([string]$root) {
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push($root)
+    while ($pending.Count -gt 0) {
+        $path = $pending.Pop()
+        $item = Get-Item -LiteralPath $path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Cannot snapshot a profile containing links' }
+        if ($item.PSIsContainer) {
+            foreach ($entry in Get-ChildItem -LiteralPath $path -Force) { $pending.Push($entry.FullName) }
+        }
+    }
+}
+function Invoke-VerifiedInstaller([string]$file, [string]$expected, [string]$folder) {
+    Confirm-Installer $file $expected $folder
+    $process = Start-Process -FilePath $file -ArgumentList ('/S /D=' + $installRoot) -WindowStyle Hidden -PassThru
+    try {
+        if (-not $process.WaitForExit(180000)) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+            throw 'Windows installer did not finish in time'
+        }
+        if ($process.ExitCode -ne 0) { throw ('Windows installer exited with ' + $process.ExitCode) }
+    }
+    finally { $process.Dispose() }
+}
+function Start-Desktop([bool]$withProbe) {
+    $arguments = '--pi-managed-storage'
+    if ($withProbe) { $arguments += ' "--pi-update-ready=' + $job + '"' }
+    Start-Process -FilePath $plan.executable -ArgumentList $arguments -PassThru
+}
+
+try {
+    $parent = Get-Process -Id ([int]$plan.pid) -ErrorAction SilentlyContinue
+    Confirm-Installer $plan.installer $plan.installerHash 'incoming'
+    Confirm-Installer $plan.previous $plan.previousHash 'previous'
+    if ($parent -and -not $parent.WaitForExit(30000)) { throw 'PI-Desktop is still running' }
+    Assert-ProfileTree $profile
+    if (Test-Path -LiteralPath $snapshot) { throw 'Profile snapshot path already exists' }
+    Copy-Item -LiteralPath $profile -Destination $snapshot -Recurse
+    $snapshotComplete = $true
+
+    $installerStarted = $true
+    Invoke-VerifiedInstaller $plan.installer $plan.installerHash 'incoming'
+    $child = Start-Desktop $true
+    $ready = Join-Path $job 'ready'
+    $deadline = [DateTime]::UtcNow.AddSeconds(50)
+    while (-not (Test-Path -LiteralPath $ready -PathType Leaf)) {
+        if ($child.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw 'The updated version did not become ready' }
+        Start-Sleep -Milliseconds 250
+    }
+    if ((Get-Content -LiteralPath $ready -Raw).Trim() -ne [string]$child.Id) { throw 'Unexpected update health marker' }
+    Write-Result 'installed' 'The updated application started and opened its profile.'
+    # The generated snapshot is adjacent to the verified profile. Only remove
+    # this transaction's copy after the new executable reports ready.
+    $resolvedSnapshot = (Get-Item -LiteralPath $snapshot -Force).FullName
+    if ($resolvedSnapshot -ieq $snapshot -and (Split-Path -Parent $resolvedSnapshot) -ieq $profileParent) {
+        try {
+            Assert-ProfileTree $resolvedSnapshot
+            Remove-Item -LiteralPath $resolvedSnapshot -Recurse -Force
+        } catch { }
+    }
+    try {
+        $cache = Join-Path (Split-Path -Parent $job) 'pi-desktop-update-recovery'
+        if (-not (Test-Path -LiteralPath $cache)) { New-Item -ItemType Directory -Path $cache -ErrorAction Stop | Out-Null }
+        $cacheItem = Get-Item -LiteralPath $cache -Force
+        if ($cacheItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Recovery cache is linked' }
+        Move-Item -LiteralPath $plan.installer -Destination (Join-Path $cache (Split-Path -Leaf $plan.installer)) -Force
+        Remove-Item -LiteralPath $plan.previous -Force
+    } catch { }
+} catch {
+    $reason = $_.Exception.Message
+    try {
+        if ($installerStarted -and $snapshotComplete) {
+            if ($child -and -not $child.HasExited) {
+                & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $child.Id /T /F | Out-Null
+                if (-not $child.WaitForExit(15000)) { throw 'The failed application is still running' }
+            }
+            Invoke-VerifiedInstaller $plan.previous $plan.previousHash 'previous'
+            if (Test-Path -LiteralPath $profile) {
+                if ((Get-Item -LiteralPath $profile -Force).FullName -ine $profile -or
+                    ((Get-Item -LiteralPath $profile -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw 'The application profile changed location'
+                }
+                Move-Item -LiteralPath $profile -Destination $failedProfile
+            }
+            try { Move-Item -LiteralPath $snapshot -Destination $profile }
+            catch {
+                if ((Test-Path -LiteralPath $failedProfile) -and -not (Test-Path -LiteralPath $profile)) {
+                    Move-Item -LiteralPath $failedProfile -Destination $profile
+                }
+                throw
+            }
+            $null = Start-Desktop $false
+            Write-Result 'rolled-back' $reason
+        } else {
+            Write-Result 'not-installed' $reason
+            if (-not $parent -or $parent.HasExited) { $null = Start-Desktop $false }
+        }
+    } catch { Write-Result 'recovery-required' ($reason + '; ' + $_.Exception.Message) }
+} finally {
+    if ($child) { $child.Dispose() }
+}

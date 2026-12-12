@@ -443,6 +443,11 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     setTimeout(() => {
       sendToRenderer(IPC.event.hostStatus, bootHostStatus(bootError));
       state.applicationBooted = true;
+      if (!bootError && getMainWindow() && process.argv.some((arg) => arg.startsWith("--pi-update-ready="))) {
+        void import("../windows-update").then(({ markWindowsUpdateReady }) =>
+          markWindowsUpdateReady(app.getPath("temp"), app.getVersion())).catch((error: unknown) =>
+          logger.app("updater", "error", "Could not acknowledge updated application startup", { data: String(error) }));
+      }
       flushPendingApplicationMenuCommands();
       startCodexImportCommands(app.getPath("temp"), invokeIpc, (importedSessionIds) => {
         sendToRenderer(IPC.event.sessionsChanged, { reason: "session.import", importedSessionIds });

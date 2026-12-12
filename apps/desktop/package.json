@@ -130,6 +130,10 @@
     ],
     "extraResources": [
       {
+        "from": "resources/install-verified-update.ps1",
+        "to": "install-verified-update.ps1"
+      },
+      {
         "from": "../../LICENSE",
         "to": "licenses/PI-Desktop.txt"
       },

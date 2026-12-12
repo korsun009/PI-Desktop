@@ -102,7 +102,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   // The pure policy tests cover platform capability and portable defaults.
   assert.match(updaterSource, /resolveUpdateModePolicy/);
   assert.match(updaterSource, /resolveDefaultUpdatePreference/);
-  assert.match(updaterSource, /this\.allowPrerelease && platform === "win32"\s*\? "manual"/);
+  assert.match(updaterSource, /this\.allowPrerelease && platform === "win32" && !this\.signedWindows\s*\? "manual"/);
   assert.match(updaterSource, /supportsAutomaticUpdates/);
   assert.match(updaterSource, /piDistribution/);
   assert.match(updaterSource, /autoUpdater\.autoDownload = false/);
