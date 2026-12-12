@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/agent-host",
-  "version": "0.25.0-beta.2.7",
+  "version": "0.25.0-beta.2.8",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
