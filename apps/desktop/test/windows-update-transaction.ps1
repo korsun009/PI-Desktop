@@ -74,7 +74,12 @@ try {
         if ($case -eq 'not-installed') { $plan.installerHash = '0' * 128 }
         $file = Join-Path $job 'plan.json'
         $plan | ConvertTo-Json | Set-Content -LiteralPath $file -Encoding UTF8
-        & $runner -PlanPath $file
+        # A PowerShell 7 parent can launch Windows PowerShell with a module
+        # search path that lacks the Get-FileHash cmdlet.
+        & {
+            function Get-FileHash { throw 'Get-FileHash is unavailable in this worker' }
+            & $runner -PlanPath $file
+        }
         $result = Get-Content -LiteralPath (Join-Path $job 'result.json') -Raw | ConvertFrom-Json
         if ($result.state -ne $case) { throw ('Expected ' + $case + ', received ' + $result.state + ': ' + $result.message) }
         $text = [IO.File]::ReadAllText((Join-Path $profile 'history'))

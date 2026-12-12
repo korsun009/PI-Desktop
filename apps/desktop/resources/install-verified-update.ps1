@@ -19,12 +19,18 @@ function Write-Result([string]$state, [string]$message) {
     $payload = [ordered]@{ state = $state; previous = $plan.previousVersion; version = $plan.version; message = $message }
     $payload | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $job 'result.json') -Encoding UTF8
 }
+function Read-Sha512([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    $sha = [Security.Cryptography.SHA512]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $sha.Dispose(); $stream.Dispose() }
+}
 function Confirm-Installer([string]$file, [string]$expected, [string]$folder) {
     $item = Get-Item -LiteralPath $file
     if ((Split-Path -Parent $item.FullName) -ine (Join-Path $job $folder) -or
         $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $expected -notmatch '^[0-9a-f]{128}$' -or
-        (Get-FileHash -LiteralPath $file -Algorithm SHA512).Hash -ine $expected) {
+        (Read-Sha512 $file) -ine $expected) {
         throw 'Staged update package did not pass verification'
     }
 }
