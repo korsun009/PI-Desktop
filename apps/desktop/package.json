@@ -128,6 +128,10 @@
     ],
     "extraResources": [
       {
+        "from": "resources/install-verified-update.ps1",
+        "to": "install-verified-update.ps1"
+      },
+      {
         "from": "build/tray-icon.png",
         "to": "tray-icon.png"
       },
