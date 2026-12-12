@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createWriteStream, readFileSync } from "node:fs";
 import { copyFile, mkdir, rename, stat, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
@@ -45,29 +45,18 @@ export async function beginWindowsUpdate(
   try {
     await copyFile(candidate.path, installerPath);
     await verifyInstaller(installerPath, candidate.file);
-    const cachedOld = join(options.tempDir, "pi-desktop-update-recovery", oldInstaller.name);
-    try {
-      await verifyInstaller(cachedOld, oldInstaller);
-      await copyFile(cachedOld, previous);
-    } catch {
-      const response = await fetch(releaseAssetUrl(options.trust, oldRelease.version, oldInstaller.name),
-        { signal: AbortSignal.timeout(180_000) });
-      if (!response.ok || !response.body) throw new Error("Recovery installer download failed");
-      let length = 0;
-      const hash = createHash("sha512");
-      const limits = new Transform({
-        transform(chunk: Buffer, _encoding, done) {
-          length += chunk.length;
-          if (length > oldInstaller.size) return done(new Error("Recovery installer is larger than advertised"));
-          hash.update(chunk);
-          done(null, chunk);
-        },
-      });
-      await pipeline(Readable.fromWeb(response.body as never), limits, createWriteStream(previous));
-      if (length !== oldInstaller.size || hash.digest("base64") !== oldInstaller.sha512) {
-        throw new Error("Recovery installer checksum is invalid");
-      }
-    }
+    const response = await fetch(releaseAssetUrl(options.trust, oldRelease.version, oldInstaller.name),
+      { signal: AbortSignal.timeout(180_000) });
+    if (!response.ok || !response.body) throw new Error("Recovery installer download failed");
+    let length = 0;
+    const limits = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        length += chunk.length;
+        if (length > oldInstaller.size) return done(new Error("Recovery installer is larger than advertised"));
+        done(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(response.body as never), limits, createWriteStream(previous));
     await verifyInstaller(previous, oldInstaller);
     if (!options.canInstall()) throw new Error("Wait for active work to finish before installing the update");
     const plan = {

@@ -86,6 +86,12 @@ try {
         if (($case -eq 'installed' -and $text -ne 'migrated') -or ($case -ne 'installed' -and $text -ne 'original')) {
             throw ('Unexpected profile state in ' + $case)
         }
+        if ((Test-Path -LiteralPath $installer) -or (Test-Path -LiteralPath $previous)) {
+            throw ('Settled update retained a staged installer in ' + $case)
+        }
+        if (Test-Path -LiteralPath (Join-Path $scenario 'pi-desktop-update-recovery')) {
+            throw ('Settled update created a persistent recovery cache in ' + $case)
+        }
         Write-Output $case
     }
 } finally {

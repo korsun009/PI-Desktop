@@ -813,7 +813,8 @@ export class AppUpdaterController {
     if (this.signedWindows) {
       if (!this.signedDownload || this.installPreparing) throw new Error("The verified update is not ready to install");
       this.installPreparing = true;
-      return beginWindowsUpdate(this.signedWindows, this.signedDownload).then(() => {
+      return beginWindowsUpdate(this.signedWindows, this.signedDownload).then(async () => {
+        await this.cacheMaintenance.discardDownloadedInstaller();
         this.installRequested = true;
         app.quit();
       }).finally(() => { this.installPreparing = false; });

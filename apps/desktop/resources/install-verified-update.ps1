@@ -46,6 +46,19 @@ function Assert-ProfileTree([string]$root) {
         }
     }
 }
+function Remove-StagedInstallers {
+    foreach ($pair in @(@{ path = $plan.installer; folder = 'incoming' }, @{ path = $plan.previous; folder = 'previous' })) {
+        try {
+            $file = Get-Item -LiteralPath $pair.path -ErrorAction SilentlyContinue
+            $folder = Get-Item -LiteralPath (Join-Path $job $pair.folder) -ErrorAction SilentlyContinue
+            if ($file -and $folder -and -not $file.PSIsContainer -and
+                -not ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                (Split-Path -Parent $file.FullName) -ieq $folder.FullName) {
+                Remove-Item -LiteralPath $file.FullName -Force
+            }
+        } catch { }
+    }
+}
 function Invoke-VerifiedInstaller([string]$file, [string]$expected, [string]$folder) {
     Confirm-Installer $file $expected $folder
     $process = Start-Process -FilePath $file -ArgumentList ('--updated /S /D=' + $installRoot) -WindowStyle Hidden -PassThru
@@ -95,14 +108,7 @@ try {
             Remove-Item -LiteralPath $resolvedSnapshot -Recurse -Force
         } catch { }
     }
-    try {
-        $cache = Join-Path (Split-Path -Parent $job) 'pi-desktop-update-recovery'
-        if (-not (Test-Path -LiteralPath $cache)) { New-Item -ItemType Directory -Path $cache -ErrorAction Stop | Out-Null }
-        $cacheItem = Get-Item -LiteralPath $cache -Force
-        if ($cacheItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Recovery cache is linked' }
-        Move-Item -LiteralPath $plan.installer -Destination (Join-Path $cache (Split-Path -Leaf $plan.installer)) -Force
-        Remove-Item -LiteralPath $plan.previous -Force
-    } catch { }
+    Remove-StagedInstallers
 } catch {
     $reason = $_.Exception.Message
     try {
@@ -131,8 +137,10 @@ try {
                 if ($restored.WaitForExit(600)) { throw 'The previous version could not keep running' }
             } finally { $restored.Dispose() }
             Write-Result 'rolled-back' $reason
+            Remove-StagedInstallers
         } else {
             Write-Result 'not-installed' $reason
+            Remove-StagedInstallers
             if (-not $parent -or $parent.HasExited) { $null = Start-Desktop $false }
         }
     } catch { Write-Result 'recovery-required' ($reason + '; ' + $_.Exception.Message) }
