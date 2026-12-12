@@ -42,7 +42,7 @@ function Assert-ProfileTree([string]$root) {
 }
 function Invoke-VerifiedInstaller([string]$file, [string]$expected, [string]$folder) {
     Confirm-Installer $file $expected $folder
-    $process = Start-Process -FilePath $file -ArgumentList ('/S /D=' + $installRoot) -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath $file -ArgumentList ('--updated /S /D=' + $installRoot) -WindowStyle Hidden -PassThru
     try {
         if (-not $process.WaitForExit(180000)) {
             Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
@@ -78,6 +78,7 @@ try {
         Start-Sleep -Milliseconds 250
     }
     if ((Get-Content -LiteralPath $ready -Raw).Trim() -ne [string]$child.Id) { throw 'Unexpected update health marker' }
+    if ($child.HasExited) { throw 'The updated version exited after starting' }
     Write-Result 'installed' 'The updated application started and opened its profile.'
     # The generated snapshot is adjacent to the verified profile. Only remove
     # this transaction's copy after the new executable reports ready.
@@ -119,7 +120,10 @@ try {
                 }
                 throw
             }
-            $null = Start-Desktop $false
+            $restored = Start-Desktop $false
+            try {
+                if ($restored.WaitForExit(600)) { throw 'The previous version could not keep running' }
+            } finally { $restored.Dispose() }
             Write-Result 'rolled-back' $reason
         } else {
             Write-Result 'not-installed' $reason

@@ -32,6 +32,7 @@ public class FixtureApp {
             if (File.Exists(Path.Combine(basePath, "reject-health"))) { Environment.Exit(8); }
             File.WriteAllText(Path.Combine(arg.Substring(prefix.Length), "ready"), Process.GetCurrentProcess().Id.ToString());
         }
+        System.Threading.Thread.Sleep(1800);
     }
 }
 '@
